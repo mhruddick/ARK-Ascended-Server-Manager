@@ -49,7 +49,7 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # =============================================================================
 
 APP_NAME = "ARK: Survival Ascended Server Manager"
-APP_USERMODEL_ID = "Ch4r0ne.ARKASAManager"
+APP_USERMODEL_ID = "Fahrice.AsaServerManager"
 
 ARK_ASA_APP_ID = 2430930  # ASA Dedicated Server AppID
 
@@ -59,9 +59,6 @@ DXWEBSETUP_URL = "https://download.microsoft.com/download/1/7/1/1718CCC4-6315-4D
 
 AMAZON_ROOT_CA1_URL = "https://www.amazontrust.com/repository/AmazonRootCA1.cer"
 AMAZON_R2M02_URL = "https://crt.r2m02.amazontrust.com/r2m02.cer"
-
-DEFAULT_STEAMCMD_DIR = r"C:\GameServer\SteamCMD"
-DEFAULT_SERVER_DIR = r"C:\GameServer\ARK-Survival-Ascended-Server"
 
 DEFAULT_MAP = "TheIsland_WP"
 DEFAULT_SERVER_NAME = "default"
@@ -89,7 +86,12 @@ MAP_PRESETS = [
 ]
 MAP_CUSTOM_SENTINEL = "Custom..."
 
-APPDATA_DIR_NAME = "ARK-Ascended-Server-Manager"
+# Folders adjacent to the EXE/script location
+STEAMCMD_DIR_NAME = "SteamCMD"
+SERVER_DIR_NAME = "Server"
+DATA_DIR_NAME = "Data"
+
+# Data files/folders
 LOG_DIR_NAME = "logs"
 LOG_FILE_NAME = "app.log"
 STAGING_DIR_NAME = "staging"
@@ -98,7 +100,6 @@ BACKUP_DIR_NAME = "backups"
 SERVERS_DIR_NAME = "servers"
 LOCKS_DIR_NAME = "locks"
 GLOBAL_CONFIG_NAME = "global.json"
-LEGACY_CONFIG_NAME = "config.json"
 SERVER_CONFIG_NAME = "server.json"
 DISCORD_STATE_FILE_NAME = "discord_state.json"
 
@@ -140,6 +141,7 @@ THEME_COLORS = {
 @dataclass(frozen=True)
 class RuntimeCliOptions:
     no_admin_prompt: bool = False
+    install_certs: bool = False
 
 
 def parse_runtime_cli_options(argv: List[str]) -> RuntimeCliOptions:
@@ -149,14 +151,19 @@ def parse_runtime_cli_options(argv: List[str]) -> RuntimeCliOptions:
     Supported flags:
       --no-admin-prompt
       -no-admin
+      --install-certs
     """
     no_admin_prompt = False
+    install_certs = False
     unknown_flags: List[str] = []
 
     for raw in argv:
         arg = (raw or "").strip().lower()
         if arg in {"--no-admin-prompt", "-no-admin"}:
             no_admin_prompt = True
+            continue
+        if arg == "--install-certs":
+            install_certs = True
             continue
         if arg.startswith("-"):
             unknown_flags.append(raw)
@@ -167,7 +174,10 @@ def parse_runtime_cli_options(argv: List[str]) -> RuntimeCliOptions:
             ", ".join(unknown_flags),
         )
 
-    return RuntimeCliOptions(no_admin_prompt=no_admin_prompt)
+    return RuntimeCliOptions(
+        no_admin_prompt=no_admin_prompt,
+        install_certs=install_certs,
+    )
 
 def resource_path(relative: str) -> str:
     base = getattr(sys, "_MEIPASS", None)  # type: ignore[name-defined]
@@ -685,7 +695,10 @@ def _is_writable_dir(p: Path) -> bool:
         return False
 
 
-def _portable_base_dir() -> Path:
+def _app_base_dir() -> Path:
+    '''
+      Gets the base directory for storage (EXE/script location) and ensures it's writable.
+    '''
     try:
         if getattr(sys, "frozen", False):  # type: ignore[name-defined]
             return Path(sys.executable).resolve().parent  # type: ignore[name-defined]
@@ -694,71 +707,25 @@ def _portable_base_dir() -> Path:
         return Path.cwd()
 
 
-def _programdata_base() -> Optional[Path]:
-    if os.name != "nt":
-        return None
-    base = os.getenv("PROGRAMDATA") or r"C:\ProgramData"
-    return Path(base) / APPDATA_DIR_NAME
+def default_steamcmd_dir() -> str:
+    return str(_app_base_dir() / STEAMCMD_DIR_NAME)
 
 
-def _appdata_base() -> Path:
-    base = os.getenv("APPDATA") or str(Path.home())
-    return Path(base) / APPDATA_DIR_NAME
+def default_server_dir() -> str:
+    return str(_app_base_dir() / SERVER_DIR_NAME)
 
 
-def resolve_storage_root() -> Path:
-    if os.name != "nt":
-        user = _appdata_base()
-        if _is_writable_dir(user):
-            return user
-        portable = _portable_base_dir() / APPDATA_DIR_NAME
-        ensure_dir(portable)
-        return portable
+def default_data_dir() -> Path:
+    return _app_base_dir() / DATA_DIR_NAME
 
-    shared = _programdata_base()
-    if not shared:
-        user = _appdata_base()
-        if _is_writable_dir(user):
-            return user
-        portable = _portable_base_dir() / APPDATA_DIR_NAME
-        ensure_dir(portable)
-        return portable
 
-    try:
-        ensure_dir(shared)
-    except Exception:
-        user = _appdata_base()
-        if _is_writable_dir(user):
-            return user
-        portable = _portable_base_dir() / APPDATA_DIR_NAME
-        ensure_dir(portable)
-        return portable
-
-    if _is_writable_dir(shared):
-        return shared
-
-    if is_admin():
-        ensure_programdata_acl(shared)
-        if _is_writable_dir(shared):
-            return shared
-
+def resolve_data_root() -> Path:
+    storage = default_data_dir()
+    if _is_writable_dir(storage):
+        return storage
     raise PermissionError(
-        f"Shared storage at {shared} is not writable. Admin rights are required to initialize shared storage."
+        f"Storage at {storage} is not writable. Choose a writable folder for the EXE or script location."
     )
-
-
-def ensure_programdata_acl(shared_root: Path, logger: Optional[logging.Logger] = None) -> None:
-    if os.name != "nt" or not is_admin():
-        return
-    try:
-        ensure_dir(shared_root)
-        cmd = ["icacls", str(shared_root), "/grant", "Users:(OI)(CI)M", "/T", "/C"]
-        subprocess.run(cmd, capture_output=True, text=True, creationflags=CREATE_NO_WINDOW)
-        if logger:
-            logger.info(f"Shared storage ACL ensured: {shared_root}")
-    except Exception as e:
-        if logger:
-            logger.info(f"Shared storage ACL could not be ensured: {e}")
 
 
 def run_quiet(cmd: List[str], cwd: Optional[Path] = None) -> Tuple[int, str]:
@@ -969,7 +936,7 @@ class ServerRef:
 @dataclass
 class GlobalConfig:
     schema_version: int = 1
-    steamcmd_dir: str = DEFAULT_STEAMCMD_DIR
+    steamcmd_dir: str = field(default_factory=default_steamcmd_dir)
     last_selected_server_id: str = ""
     start_on_startup: bool = False
     servers: List[ServerRef] = field(default_factory=list)
@@ -978,7 +945,7 @@ class GlobalConfig:
 @dataclass
 class AppConfig:
     schema_version: int = 12
-    server_dir: str = DEFAULT_SERVER_DIR
+    server_dir: str = field(default_factory=default_server_dir)
 
     map_name: str = DEFAULT_MAP
     server_name: str = DEFAULT_SERVER_NAME
@@ -1011,8 +978,6 @@ class AppConfig:
     auto_update_restart: bool = False
     auto_update_time: str = DEFAULT_SCHEDULE_TIME
     update_on_startup: bool = False
-
-    install_optional_certificates: bool = True  # enforced True
 
     # Console noise filter (GUI only)
     hide_gameanalytics_console_logs: bool = True
@@ -1138,8 +1103,6 @@ class ServerConfigStore:
                     setattr(cfg, name, v if isinstance(v, type(cur)) else str(v))
             except Exception:
                 pass
-
-        cfg.install_optional_certificates = True
 
         enc_webhook = (cfg.discord_webhook_url_enc or "").strip()
         if enc_webhook:
@@ -2976,6 +2939,7 @@ def build_logger(log_dir: Path, text_widget: tk.Text) -> Tuple[logging.Logger, T
     logger = logging.getLogger("asa_manager")
     logger.setLevel(LOG_LEVEL)
     logger.handlers.clear()
+    logger.propagate = False
 
     fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%Y-%m-%d %H:%M:%S")
 
@@ -2990,6 +2954,39 @@ def build_logger(log_dir: Path, text_widget: tk.Text) -> Tuple[logging.Logger, T
     logger.addHandler(h_file)
 
     return logger, h_gui
+
+
+def build_console_logger() -> logging.Logger:
+    logger = logging.getLogger("asa_manager.cli")
+    logger.setLevel(LOG_LEVEL)
+    logger.handlers.clear()
+    logger.propagate = False
+
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%Y-%m-%d %H:%M:%S")
+    stream = sys.stdout or sys.stderr or sys.__stdout__ or sys.__stderr__
+    if stream is None:
+        logger.addHandler(logging.NullHandler())
+        return logger
+
+    handler = logging.StreamHandler(stream)
+    handler.setLevel(LOG_LEVEL)
+    handler.setFormatter(fmt)
+    logger.addHandler(handler)
+    return logger
+
+
+def run_install_certs_mode() -> int:
+    logger = build_console_logger()
+    logger.info("Running certificate installation mode.")
+    if not is_admin():
+        logger.info("Administrator rights not detected. Certificates will be imported into CurrentUser stores.")
+    try:
+        install_asa_certificates(logger)
+    except Exception as e:
+        logger.error(f"Certificate installation failed: {e}")
+        return 1
+    logger.info("Certificate installation completed.")
+    return 0
 
 # =============================================================================
 # APP
@@ -3071,10 +3068,6 @@ class ServerManagerApp:
         self._sync_console_log_filter_state()
         self._write_banner()
 
-        shared = _programdata_base()
-        if shared:
-            ensure_programdata_acl(shared, self.logger)
-
         for w in self._global_warnings:
             self.logger.info(f"[CONFIG] {w}")
         for w in self._server_warnings:
@@ -3108,56 +3101,12 @@ class ServerManagerApp:
     # Profile / config init
     # ---------------------------------------------------------------------
     def _initialize_profiles(self) -> None:
-        legacy_path = self.app_base / LEGACY_CONFIG_NAME
-        if not self.global_config_path.exists() and legacy_path.exists():
-            self._migrate_legacy_config(legacy_path)
-            return
-
         if not self.global_cfg.servers:
             self._create_default_server_profile()
             return
 
         self._select_active_server_from_global()
 
-    def _migrate_legacy_config(self, legacy_path: Path) -> None:
-        try:
-            raw = json.loads(legacy_path.read_text(encoding="utf-8"))
-        except Exception:
-            raw = {}
-
-        steamcmd_dir = str(raw.get("steamcmd_dir") or DEFAULT_STEAMCMD_DIR) if isinstance(raw, dict) else DEFAULT_STEAMCMD_DIR
-
-        legacy_store = ServerConfigStore(legacy_path, self.app_base / LOCKS_DIR_NAME / "legacy.lock")
-        legacy_res = legacy_store.load()
-        self._server_warnings.extend(legacy_res.warnings)
-
-        server_cfg = legacy_res.cfg
-        server_id = str(uuid.uuid4())
-        server_dir = server_cfg.server_dir or DEFAULT_SERVER_DIR
-        display_name = server_cfg.server_name or "Server 1"
-
-        server_ref = ServerRef(id=server_id, display_name=display_name, server_dir=server_dir)
-        self.global_cfg = GlobalConfig(
-            steamcmd_dir=steamcmd_dir,
-            last_selected_server_id=server_id,
-            servers=[server_ref],
-        )
-        self._global_migrated = True
-
-        server_cfg.server_dir = server_dir
-        server_store = ServerConfigStore(server_config_path(self.app_base, server_id), server_lock_path(self.app_base, server_id))
-        try:
-            server_store.save_new(server_cfg)
-            self._server_migrated = True
-        except FileExistsError:
-            existing = server_store.load()
-            server_cfg = existing.cfg
-            self._server_migrated = existing.migrated
-            self._server_warnings.extend(existing.warnings)
-
-        self.server_store = server_store
-        self.cfg = server_cfg
-        self.active_server_id = server_id
 
     def _create_default_server_profile(self) -> None:
         server_id = str(uuid.uuid4())
@@ -3354,7 +3303,7 @@ class ServerManagerApp:
             raise RuntimeError("Active server profile is missing.")
 
         if self._server_dir_in_use(cfg.server_dir, exclude_id=self.active_server_id):
-            # Shared install directory across profiles is allowed.
+            # Reusing the same install directory across profiles is allowed.
             # Ensure ports are unique per profile.
             pass
 
@@ -3450,7 +3399,7 @@ class ServerManagerApp:
             ok = messagebox.askyesno(
                 "New Server Profile",
                 "This server install directory is already used by another profile.\n"
-                "Use the same install directory anyway (shared install)?\n\n"
+                "Use the same install directory anyway?\n\n"
                 "Note: Make sure each profile uses unique ports.",
             )
             if not ok:
@@ -4119,7 +4068,7 @@ class ServerManagerApp:
         ttk.Button(btn_row, text="Save Command", command=self._rcon_save_current).grid(row=0, column=0, padx=(0, 6))
         ttk.Button(btn_row, text="Remove Selected", command=self._rcon_remove_selected).grid(row=0, column=1)
 
-        ttk.Label(self.tab_rcon, text="Responses are written to the shared Console.").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(self.tab_rcon, text="Responses are written to the Console tab.").grid(row=1, column=0, sticky="w", pady=(8, 0))
 
         # ---------------- Discord tab ----------------
         self.tab_discord.columnconfigure(0, weight=1)
@@ -4455,7 +4404,7 @@ class ServerManagerApp:
     def _collect_vars_to_cfg(self) -> AppConfig:
         cfg = copy.deepcopy(self.cfg) if isinstance(self.cfg, AppConfig) else AppConfig()
         cfg.schema_version = AppConfig().schema_version
-        cfg.server_dir = self.var_server_dir.get().strip() or DEFAULT_SERVER_DIR
+        cfg.server_dir = self.var_server_dir.get().strip() or default_server_dir()
 
         cfg.map_name = self.var_map_custom.get().strip() or DEFAULT_MAP
         cfg.server_name = self.var_server_name.get().strip() or DEFAULT_SERVER_NAME
@@ -4506,8 +4455,6 @@ class ServerManagerApp:
 
         cfg.hide_gameanalytics_console_logs = bool(self.var_hide_gameanalytics_console_logs.get())
 
-        cfg.install_optional_certificates = True
-
         cfg.cluster_enable = bool(self.var_cluster_enable.get())
         cfg.cluster_id = self.var_cluster_id.get().strip()
         cfg.cluster_custom_path_enable = bool(self.var_cluster_custom_path_enable.get())
@@ -4545,7 +4492,7 @@ class ServerManagerApp:
     def _collect_vars_to_global_cfg(self) -> GlobalConfig:
         cfg = copy.deepcopy(self.global_cfg) if isinstance(self.global_cfg, GlobalConfig) else GlobalConfig()
         cfg.schema_version = GlobalConfig().schema_version
-        cfg.steamcmd_dir = self.var_steamcmd_dir.get().strip() or DEFAULT_STEAMCMD_DIR
+        cfg.steamcmd_dir = self.var_steamcmd_dir.get().strip() or default_steamcmd_dir()
         cfg.start_on_startup = bool(self.var_auto_start_on_launch.get())
         self._validate_global_cfg(cfg)
         return cfg
@@ -4701,7 +4648,11 @@ class ServerManagerApp:
             except Exception as e:
                 err = str(e)
                 self.logger.error(f"{name} failed: {err}")
-                self._ui(lambda _err=err: messagebox.showerror(name, _err))
+
+                def show_error() -> None:
+                    messagebox.showerror(name, err)
+
+                self._ui(show_error)
             finally:
                 self._set_busy(False)
 
@@ -4823,15 +4774,10 @@ class ServerManagerApp:
             self.cfg = self._collect_vars_to_cfg()
             self._save_active_server_config(self.cfg)
 
-            shared = _programdata_base()
-            if shared:
-                ensure_programdata_acl(shared, self.logger)
-
             if not is_admin():
                 self.logger.info("Warning: Not running as Administrator. Installs may fail.")
 
             self._ensure_dependencies_first_install(self.logger)
-            install_asa_certificates(self.logger)
 
             steamcmd_exe = ensure_steamcmd(self.global_cfg.steamcmd_dir, self.logger)
 
@@ -5570,20 +5516,9 @@ def launch_gui(cli_options: Optional[RuntimeCliOptions] = None) -> None:
             pass
 
     try:
-        app_base = resolve_storage_root()
+        app_base = resolve_data_root()
         ensure_dir(app_base)
     except PermissionError as e:
-        if os.name == "nt" and not is_admin() and not opts.no_admin_prompt:
-            try:
-                if messagebox.askyesno(
-                    "Shared storage requires admin",
-                    f"{e}\n\nRelaunch with admin rights to initialize shared storage?",
-                ):
-                    if relaunch_as_admin():
-                        root.destroy()
-                        return
-            except Exception:
-                pass
         messagebox.showerror("Storage unavailable", str(e))
         root.destroy()
         return
@@ -5592,5 +5527,13 @@ def launch_gui(cli_options: Optional[RuntimeCliOptions] = None) -> None:
     root.mainloop()
 
 
+def main(argv: List[str]) -> int:
+    opts = parse_runtime_cli_options(argv)
+    if opts.install_certs:
+        return run_install_certs_mode()
+    launch_gui(opts)
+    return 0
+
+
 if __name__ == "__main__":
-    launch_gui(parse_runtime_cli_options(sys.argv[1:]))
+    raise SystemExit(main(sys.argv[1:]))
