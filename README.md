@@ -17,7 +17,7 @@
 ## Quickstart (recommended)
 
 1. Download the latest EXE: [Releases (latest)](https://github.com/Ch4r0ne/ARK-Ascended-Server-Manager/releases/latest)
-2. Start `ARK-ASA-Manager.exe`
+2. Start `AsaServerManager.exe`
 3. Run **First Install** once (**Administrator recommended**)
 4. Configure **Paths**, **Server Settings**, **Operations**
 5. Click **Start Server**
@@ -135,7 +135,7 @@ Startup folder runs **at user logon**. For a reliable autostart, prefer **Task S
 Shortcut (Startup folder):
 
 ```text
-"C:\Path\ARK-ASA-Manager.exe" --no-admin-prompt
+"C:\Path\AsaServerManager.exe" --no-admin-prompt
 ```
 
 Task Scheduler (recommended, GUI visible):
@@ -163,7 +163,7 @@ This repo uses a checked-in PyInstaller spec as the build source of truth.
 
 ### Project layout
 
-- `tools\pyinstaller\build.spec`: checked-in PyInstaller configuration
+- `tools\pyinstaller\asa-server-manager.spec`: checked-in PyInstaller configuration
 - `assets\`: source assets bundled into the EXE
 - `build\`: temporary PyInstaller work files (generated, ignore in git)
 - `dist\`: generated build outputs (generated, ignore in git)
@@ -186,10 +186,12 @@ Build the EXE from the checked-in spec:
 .\scripts\build.ps1
 ```
 
+The built executable is written to `dist\AsaServerManager.exe`.
+
 Manual equivalent:
 
 ```powershell
-python -m PyInstaller --noconfirm --clean --distpath .\dist --workpath .\build .\tools\pyinstaller\build.spec
+python -m PyInstaller --noconfirm --clean --distpath .\dist --workpath .\build .\tools\pyinstaller\asa-server-manager.spec
 ```
 
 `build\` and `dist\` are disposable and can be deleted at any time.
@@ -203,7 +205,7 @@ Unsigned Windows executables, especially Python GUI apps with networking feature
 ### Verify SHA256 locally (PowerShell)
 
 ```powershell
-Get-FileHash -Algorithm SHA256 ".\ARK-ASA-Manager.exe"
+Get-FileHash -Algorithm SHA256 ".\dist\AsaServerManager.exe"
 ```
 
 > Best practice: compare the SHA256 from the release notes or assets with your local hash before running the binary.
