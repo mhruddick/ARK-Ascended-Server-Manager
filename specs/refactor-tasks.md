@@ -12,7 +12,7 @@ Each task below is intended to be self-contained. A fresh subagent should be abl
    - Validate with editor diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-2. [ ] Extract profile directory and port-allocation helpers out of the app shell
+2. [x] Extract profile directory and port-allocation helpers out of the app shell
    - Move the remaining profile/path/port helpers out of `ARK-Ascended-Server-Manager.py` into a focused package module, preferably under `asa_manager/services/` or `asa_manager/ui/controllers/` if that produces the cleaner dependency direction.
    - The extracted unit should own the logic currently handled by `_server_ref_by_id`, `_server_dir_in_use`, `_udp_port_free`, `_tcp_port_free`, `_read_profile_ports`, `_collect_used_ports`, and `auto_assign_ports`, or an equivalent reshaping of that responsibility.
    - Update `ConfigStateController` and `ServerManagerApp` to use the new collaborator instead of keeping the low-level helpers in the root script.

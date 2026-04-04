@@ -59,6 +59,7 @@ from asa_manager.services.ini_staging import (
     write_ini,
 )
 from asa_manager.services.dependency_installer import install_asa_certificates
+from asa_manager.services.profile_ports import ProfilePortService
 from asa_manager.services.server_runtime import ServerProcessState, ServerRuntimeService
 from asa_manager.ui.controllers.config_state import ConfigStateController, ConfigStateDeps
 from asa_manager.ui.controllers.ini_editor import IniEditorController, IniEditorDeps
@@ -549,6 +550,12 @@ class ServerManagerApp:
         self._ini_paths_current: Optional[IniStagePaths] = None
 
         self._server_id_order: List[str] = []
+        self._profile_ports = ProfilePortService(
+            self.app_base,
+            default_port=DEFAULT_PORT,
+            default_query_port=DEFAULT_QUERY_PORT,
+            default_rcon_port=DEFAULT_RCON_PORT,
+        )
         if TYPE_CHECKING:
             config_state_app: ConfigStateApp = self
             ini_editor_app: IniEditorApp = self
@@ -569,6 +576,7 @@ class ServerManagerApp:
                 default_server_dir=default_server_dir,
                 default_steamcmd_dir=default_steamcmd_dir,
                 safe_int=safe_int,
+                profile_ports=self._profile_ports,
             ),
         )
         self._ini_controller = IniEditorController(
@@ -635,139 +643,6 @@ class ServerManagerApp:
 
     def _load_active_server_config(self, server_id: str) -> None:
         self._config_state.load_active_server_config(server_id)
-
-    def _server_ref_by_id(self, server_id: str) -> Optional[ServerRef]:
-        for ref in self.global_cfg.servers:
-            if ref.id == server_id:
-                return ref
-        return None
-
-    def _server_dir_in_use(self, server_dir: str, exclude_id: Optional[str] = None) -> bool:
-        for ref in self.global_cfg.servers:
-            if exclude_id and ref.id == exclude_id:
-                continue
-            if ref.server_dir.strip().lower() == server_dir.strip().lower():
-                return True
-        return False
-
-    def _udp_port_free(self, port: int, host: str = "0.0.0.0") -> bool:
-        if not (1 <= port <= 65535):
-            return False
-        try:
-            with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as sock:
-                if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                else:
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
-                sock.bind((host, port))
-            return True
-        except OSError:
-            return False
-
-    def _tcp_port_free(self, port: int, host: str = "0.0.0.0") -> bool:
-        if not (1 <= port <= 65535):
-            return False
-        try:
-            with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as sock:
-                if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                else:
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-
-                sock.bind((host, port))
-                sock.listen(1)
-            return True
-        except OSError:
-            return False
-
-    def _read_profile_ports(self, server_id: str) -> Tuple[Optional[int], Optional[int], Optional[int]]:
-        try:
-            cfg_path = server_config_path(self.app_base, server_id)
-            if not cfg_path.exists():
-                return None, None, None
-
-            data = json.loads(cfg_path.read_text(encoding="utf-8"))
-
-            def _get_int(*keys: str) -> Optional[int]:
-                for key in keys:
-                    value = data.get(key)
-                    if isinstance(value, int):
-                        return value
-                    if isinstance(value, str) and value.isdigit():
-                        return int(value)
-                return None
-
-            game = _get_int("port", "game_port", "gamePort")
-            query = _get_int("query_port", "queryPort")
-            rcon = _get_int("rcon_port", "rconPort")
-            return game, query, rcon
-        except Exception:
-            return None, None, None
-
-    def _collect_used_ports(self, ignore_server_id: Optional[str] = None) -> Set[int]:
-        used: Set[int] = set()
-        for ref in getattr(self.global_cfg, "servers", []):
-            sid = getattr(ref, "id", None)
-            if not sid or sid == ignore_server_id:
-                continue
-            game, query, rcon = self._read_profile_ports(sid)
-            for port in (game, query, rcon):
-                if isinstance(port, int):
-                    used.add(port)
-        return used
-
-    def auto_assign_ports(
-        self,
-        cfg: AppConfig,
-        *,
-        stride: int = 10,
-        max_tries: int = 200,
-        ignore_server_id: Optional[str] = None,
-    ) -> Tuple[int, int, int]:
-        used = self._collect_used_ports(ignore_server_id=ignore_server_id)
-
-        base_game = int(getattr(cfg, "port", 0) or DEFAULT_PORT)
-        base_query = int(getattr(cfg, "query_port", 0) or DEFAULT_QUERY_PORT)
-        base_rcon = int(getattr(cfg, "rcon_port", 0) or DEFAULT_RCON_PORT)
-
-        def _block_ok(game: int, query: int, rcon: int) -> bool:
-            if game in used or query in used or rcon in used:
-                return False
-            if len({game, query, rcon}) != 3:
-                return False
-            if not self._udp_port_free(game):
-                return False
-            if not self._udp_port_free(query):
-                return False
-            if not self._tcp_port_free(rcon):
-                return False
-            return True
-
-        if _block_ok(base_game, base_query, base_rcon):
-            cfg.port = base_game
-            cfg.query_port = base_query
-            cfg.rcon_port = base_rcon
-            return base_game, base_query, base_rcon
-
-        for n in range(1, max_tries + 1):
-            game = base_game + n * stride
-            query = base_query + n * stride
-            rcon = base_rcon + n * stride
-
-            if max(game, query, rcon) > 65535:
-                break
-
-            if _block_ok(game, query, rcon):
-                cfg.port = game
-                cfg.query_port = query
-                cfg.rcon_port = rcon
-                return game, query, rcon
-
-        raise RuntimeError(
-            "No free port block found "
-            f"(base={base_game}/{base_query}/{base_rcon}, stride={stride}, tries={max_tries})."
-        )
 
     def _save_active_server_config(self, cfg: AppConfig) -> None:
         self._config_state.save_active_server_config(cfg)

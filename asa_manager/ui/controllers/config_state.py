@@ -13,6 +13,7 @@ from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
 from asa_manager.domain.paths import BACKUP_DIR_NAME, server_config_path, server_lock_path
 from asa_manager.domain.schedule import normalize_time_hhmm, parse_time_hhmm
 from asa_manager.persistence.config_store import ServerConfigStore
+from asa_manager.services.profile_ports import ProfilePortService
 from asa_manager.ui.controllers.protocols import ConfigStateApp
 
 
@@ -32,6 +33,7 @@ class ConfigStateDeps:
     default_server_dir: Callable[[], str]
     default_steamcmd_dir: Callable[[], str]
     safe_int: Callable[[Any, int], int]
+    profile_ports: ProfilePortService
     default_rcon_saved_commands: tuple[str, ...] = (
         "SaveWorld",
         "DoExit",
@@ -88,7 +90,7 @@ class ConfigStateController:
         self.load_active_server_config(selected)
 
     def load_active_server_config(self, server_id: str) -> None:
-        ref = self.app._server_ref_by_id(server_id)
+        ref = self.deps.profile_ports.server_ref_by_id(self.app.global_cfg, server_id)
         if not ref:
             self.create_default_server_profile()
             return
@@ -115,11 +117,15 @@ class ConfigStateController:
         if not self.app.server_store:
             raise RuntimeError("Server config store not initialized.")
 
-        ref = self.app._server_ref_by_id(self.app.active_server_id)
+        ref = self.deps.profile_ports.server_ref_by_id(self.app.global_cfg, self.app.active_server_id)
         if not ref:
             raise RuntimeError("Active server profile is missing.")
 
-        if self.app._server_dir_in_use(cfg.server_dir, exclude_id=self.app.active_server_id):
+        if self.deps.profile_ports.server_dir_in_use(
+            self.app.global_cfg,
+            cfg.server_dir,
+            exclude_id=self.app.active_server_id,
+        ):
             pass
 
         self.app.server_store.save(cfg)
@@ -207,7 +213,7 @@ class ConfigStateController:
 
         new_dir = str(Path(new_dir).resolve())
 
-        if self.app._server_dir_in_use(new_dir):
+        if self.deps.profile_ports.server_dir_in_use(self.app.global_cfg, new_dir):
             ok = messagebox.askyesno(
                 "New Server Profile",
                 "This server install directory is already used by another profile.\n"
@@ -226,7 +232,7 @@ class ConfigStateController:
         cfg.server_name = display_name.strip() or cfg.server_name or self.deps.default_server_name
 
         try:
-            self.app.auto_assign_ports(cfg, stride=10, max_tries=300)
+            self.deps.profile_ports.auto_assign_ports(self.app.global_cfg, cfg, stride=10, max_tries=300)
         except Exception as e:
             messagebox.showerror("New Server Profile", f"Port auto-detection failed: {e}")
             return
@@ -258,7 +264,7 @@ class ConfigStateController:
         self.app._reset_ini_state()
 
     def rename_server_profile(self) -> None:
-        ref = self.app._server_ref_by_id(self.app.active_server_id)
+        ref = self.deps.profile_ports.server_ref_by_id(self.app.global_cfg, self.app.active_server_id)
         if not ref:
             return
         new_name = simpledialog.askstring(
@@ -279,7 +285,7 @@ class ConfigStateController:
         if len(self.app.global_cfg.servers) <= 1:
             messagebox.showwarning("Remove Profile", "At least one server profile must exist.")
             return
-        ref = self.app._server_ref_by_id(self.app.active_server_id)
+        ref = self.deps.profile_ports.server_ref_by_id(self.app.global_cfg, self.app.active_server_id)
         if not ref:
             return
         if not messagebox.askyesno(
