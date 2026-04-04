@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from typing import Any
-
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
+from asa_manager.ui.tabs.protocols import ConsolePanelApp
 
-def build_console_panel(app: Any, parent: ttk.Frame, *, theme: dict[str, str]) -> None:
+
+def build_console_panel(app: ConsolePanelApp, parent: ttk.Frame, *, theme: dict[str, str]) -> None:
     parent.columnconfigure(0, weight=1)
     parent.rowconfigure(0, weight=1)
 

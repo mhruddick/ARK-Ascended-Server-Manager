@@ -27,6 +27,9 @@ from datetime import datetime, time as dt_time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
+if TYPE_CHECKING:
+    from asa_manager.ui.window_support import HoverTooltip
+
 from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
 from asa_manager.domain.paths import (
     BASELINE_DIR_NAME,
@@ -378,25 +381,32 @@ class ServerManagerApp:
         btn_auto_update_test: ttk.Button
         btn_backup_now: ttk.Button
         btn_first_install: ttk.Button
+        btn_open_app: ttk.Button
+        btn_open_server_cfg: ttk.Button
         btn_rcon_send: ttk.Button
         btn_start: ttk.Button
         btn_stop: ttk.Button
         btn_update_restart: ttk.Button
         btn_update_validate: ttk.Button
         canvas_ticks: tk.Canvas
+        chk_backup_on_stop: ttk.Checkbutton
         chk_auto_update_restart: ttk.Checkbutton
+        cmb_discord_mention_mode: ttk.Combobox
         cmb_ini_bool: ttk.Combobox
         cmb_map: ttk.Combobox
         cmb_rcon_saved: ttk.Combobox
         cmb_server_profile: ttk.Combobox
+        ent_custom_start_args: ttk.Entry
         ent_ini_value: ttk.Entry
         ent_map_custom: ttk.Entry
+        ent_rcon_cmd: ttk.Entry
         lbl_ini_target: ttk.Label
         paned: ttk.Panedwindow
         scale_ini: ttk.Scale
         tree_ini: ttk.Treeview
         txt_log: tk.Text
         txt_mods: tk.Text
+        _custom_args_tooltip: HoverTooltip
 
     def __init__(self, root: tk.Tk, app_base: Path):
         self.root = root

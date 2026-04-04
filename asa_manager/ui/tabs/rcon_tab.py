@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from typing import Any
-
 from tkinter import ttk
 
+from asa_manager.ui.tabs.protocols import RconTabApp
 
-def build_rcon_tab(app: Any, parent: ttk.Frame) -> None:
+
+def build_rcon_tab(app: RconTabApp, parent: ttk.Frame) -> None:
     parent.columnconfigure(0, weight=1)
 
     lf_rcon = ttk.LabelFrame(parent, text="RCON", padding=10)

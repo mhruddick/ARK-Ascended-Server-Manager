@@ -4,8 +4,10 @@ from typing import Any
 
 from tkinter import ttk
 
+from asa_manager.ui.tabs.protocols import AdvancedTabApp
 
-def build_advanced_tab(app: Any, parent: ttk.Frame, *, vcmd: tuple[Any, ...]) -> None:
+
+def build_advanced_tab(app: AdvancedTabApp, parent: ttk.Frame, *, vcmd: tuple[Any, ...]) -> None:
     parent.columnconfigure(0, weight=1)
     parent.columnconfigure(1, weight=1)
 

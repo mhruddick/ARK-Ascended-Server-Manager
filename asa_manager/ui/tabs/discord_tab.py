@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from typing import Any
-
 from tkinter import ttk
 
+from asa_manager.ui.tabs.protocols import DiscordTabApp
 
-def build_discord_tab(app: Any, parent: ttk.Frame) -> None:
+
+def build_discord_tab(app: DiscordTabApp, parent: ttk.Frame) -> None:
     parent.columnconfigure(0, weight=1)
 
     lf_discord = ttk.LabelFrame(parent, text="Discord Webhooks", padding=10)

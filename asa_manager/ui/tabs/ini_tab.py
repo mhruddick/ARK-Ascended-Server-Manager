@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from typing import Any
-
 import tkinter as tk
 from tkinter import ttk
 
+from asa_manager.ui.tabs.protocols import IniTabApp
 
-def build_ini_tab(app: Any, parent: ttk.Frame) -> None:
+
+def build_ini_tab(app: IniTabApp, parent: ttk.Frame) -> None:
     parent.columnconfigure(0, weight=2)
     parent.columnconfigure(1, weight=1)
     parent.rowconfigure(2, weight=1)

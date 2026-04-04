@@ -5,11 +5,12 @@ from typing import Any, Sequence
 import tkinter as tk
 from tkinter import ttk
 
+from asa_manager.ui.tabs.protocols import ServerTabApp
 from asa_manager.ui.window_support import HoverTooltip
 
 
 def build_server_tab(
-    app: Any,
+    app: ServerTabApp,
     parent: ttk.Frame,
     *,
     theme: dict[str, str],
