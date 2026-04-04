@@ -42,12 +42,7 @@ from asa_manager.domain.paths import (
 )
 from asa_manager.domain.schedule import next_scheduled_datetime, normalize_time_hhmm, parse_time_hhmm
 from asa_manager.infrastructure.dpapi import dpapi_decrypt, dpapi_encrypt
-from asa_manager.infrastructure.rcon import (
-    RCONAuthError,
-    RCONConnectionError,
-    RCONError,
-    create_rcon_client,
-)
+from asa_manager.infrastructure.rcon import create_rcon_client
 from asa_manager.persistence.config_store import GlobalConfigStore, ServerConfigStore
 from asa_manager.services.discord_notifications import DiscordNotificationCoordinator
 from asa_manager.services.ini_staging import (
@@ -59,16 +54,8 @@ from asa_manager.services.ini_staging import (
     staging_paths,
     write_ini,
 )
-from asa_manager.services.dependency_installer import ensure_dependencies_first_install, install_asa_certificates
-from asa_manager.services.server_ops import (
-    apply_staging_to_server,
-    backup_server,
-    build_server_command,
-    ensure_baseline,
-    ensure_required_server_settings,
-    restore_baseline_to_server,
-)
-from asa_manager.services.steamcmd_service import ensure_steamcmd, steamcmd_app_update
+from asa_manager.services.dependency_installer import install_asa_certificates
+from asa_manager.services.server_runtime import ServerProcessState, ServerRuntimeService
 from asa_manager.ui.logging_support import LOG_FILE_NAME, build_console_logger, build_logger
 from asa_manager.ui.window_support import (
     HoverTooltip,
@@ -404,27 +391,13 @@ class ServerManagerApp:
         self._busy = False
         self._busy_lock = threading.Lock()
 
-        self._server_proc: Optional[subprocess.Popen] = None
-        self._server_proc_lock = threading.Lock()
-        self._stop_log_reader = threading.Event()
-        self._stop_requested = threading.Event()
+        self._runtime_state = ServerProcessState()
 
         self._autosave_after_id: Optional[str] = None
         self._autosave_guard = False
 
         self._auto_update_thread: Optional[threading.Thread] = None
         self._auto_update_stop = threading.Event()
-
-        self._rcon_factory = create_rcon_client
-
-        # -------------------------
-        # RCON FIX (runtime snapshot)
-        # Prevents "Authentication failed" when user edits AdminPassword/Host/Port in GUI
-        # while the server is already running (server still uses the old values).
-        # -------------------------
-        self._runtime_rcon_host: Optional[str] = None
-        self._runtime_rcon_port: Optional[int] = None
-        self._runtime_rcon_password: Optional[str] = None
 
         self._discord_coordinator: Optional[DiscordNotificationCoordinator] = None
         self._discord_server_id: Optional[str] = None
@@ -449,6 +422,7 @@ class ServerManagerApp:
         self._refresh_server_selector(self.active_server_id)
 
         self.logger, self._gui_log_handler = build_logger(self.log_dir, self.txt_log)
+        self._runtime_service = ServerRuntimeService(self.app_base, self.logger, create_rcon_client, CREATE_NO_WINDOW)
         self._gui_log_handler.set_drop_predicate(self._drop_console_message)
         self._sync_console_log_filter_state()
         self._write_banner()
@@ -900,39 +874,6 @@ class ServerManagerApp:
         return False
 
     # ---------------------------------------------------------------------
-    # RCON FIX helpers
-    # ---------------------------------------------------------------------
-    def _capture_runtime_rcon(self, cfg: AppConfig) -> None:
-        # Capture values used to start the *running* server.
-        self._runtime_rcon_host = (cfg.rcon_host or DEFAULT_RCON_HOST).strip()
-        self._runtime_rcon_port = int(cfg.rcon_port)
-        self._runtime_rcon_password = str(cfg.admin_password or "")
-
-    def _clear_runtime_rcon(self) -> None:
-        self._runtime_rcon_host = None
-        self._runtime_rcon_port = None
-        self._runtime_rcon_password = None
-
-    def _current_rcon_params(self) -> Tuple[str, int, str]:
-        # If server is running, use the runtime snapshot (prevents mismatch when GUI edits values).
-        if (
-            self._is_server_running()
-            and self._runtime_rcon_host
-            and self._runtime_rcon_port
-            and self._runtime_rcon_password is not None
-        ):
-            return (
-                self._runtime_rcon_host,
-                int(self._runtime_rcon_port),
-                str(self._runtime_rcon_password),
-            )
-
-        host = (self.cfg.rcon_host or DEFAULT_RCON_HOST).strip()
-        port = int(self.cfg.rcon_port)
-        password = str(self.cfg.admin_password or "")
-        return host, port, password
-
-    # ---------------------------------------------------------------------
     # Discord helpers
     # ---------------------------------------------------------------------
     def _discord_get_coordinator(self) -> DiscordNotificationCoordinator:
@@ -942,7 +883,7 @@ class ServerManagerApp:
                 server_discord_state_path(self.app_base, server_id),
                 server_id,
                 self.logger,
-                lambda cmd, timeout: self._rcon_try(cmd, timeout=timeout),
+                lambda cmd, timeout: self._runtime_service.run_rcon(self._runtime_state, self.cfg, cmd, timeout=timeout),
             )
             self._discord_server_id = server_id
         self._discord_coordinator.update_config(self.cfg)
@@ -1989,9 +1930,7 @@ class ServerManagerApp:
             return self._busy
 
     def _is_server_running(self) -> bool:
-        with self._server_proc_lock:
-            p = self._server_proc
-        return p is not None and p.poll() is None
+        return self._runtime_state.is_running()
 
     def _refresh_buttons(self) -> None:
         busy = self._is_busy()
@@ -2127,12 +2066,6 @@ class ServerManagerApp:
         open_folder(d)
 
     # ---------------------------------------------------------------------
-    # Dependencies (First Install)
-    # ---------------------------------------------------------------------
-    def _ensure_dependencies_first_install(self, logger: logging.Logger) -> None:
-        ensure_dependencies_first_install(logger)
-
-    # ---------------------------------------------------------------------
     # First Install / Update Validate
     # ---------------------------------------------------------------------
     def first_install(self) -> None:
@@ -2143,21 +2076,7 @@ class ServerManagerApp:
             if not is_admin():
                 self.logger.info("Warning: Not running as Administrator. Installs may fail.")
 
-            self._ensure_dependencies_first_install(self.logger)
-
-            steamcmd_exe = ensure_steamcmd(self.global_cfg.steamcmd_dir, self.logger)
-
-            steamcmd_app_update(
-                logger=self.logger,
-                steamcmd_exe=steamcmd_exe,
-                install_dir=Path(self.cfg.server_dir),
-                app_id=ARK_ASA_APP_ID,
-                validate=False,
-                lock_root=self.app_base,
-                retries=2,
-            )
-
-            exe = ark_server_exe(Path(self.cfg.server_dir))
+            exe = self._runtime_service.perform_first_install(self.global_cfg, self.cfg)
             self.logger.info(f"Server executable: {exe if exe.exists() else 'NOT FOUND'}")
 
         self._run_task("First Install", job)
@@ -2167,49 +2086,19 @@ class ServerManagerApp:
             self.cfg = self._collect_vars_to_cfg()
             self._save_active_server_config(self.cfg)
 
-            self._update_server_install(validate=True)
+            self._runtime_service.update_install(self.global_cfg, self.cfg, validate=True)
 
         self._run_task("Update / Validate", job)
-
-    def _update_server_install(self, *, validate: Optional[bool] = None) -> None:
-        steamcmd_exe = ensure_steamcmd(self.global_cfg.steamcmd_dir, self.logger)
-        if validate is None:
-            validate = bool(self.cfg.validate_on_update)
-
-        steamcmd_app_update(
-            logger=self.logger,
-            steamcmd_exe=steamcmd_exe,
-            install_dir=Path(self.cfg.server_dir),
-            app_id=ARK_ASA_APP_ID,
-            validate=bool(validate),
-            lock_root=self.app_base,
-            retries=2,
-        )
 
     # ---------------------------------------------------------------------
     # Start / Stop / RCON
     # ---------------------------------------------------------------------
-    def _stage_required_configs_for_start(self) -> None:
-        server_dir = Path(self.cfg.server_dir)
-        ensure_baseline(self.app_base, self.active_server_id, server_dir, self.logger, refresh=True)
-        ensure_required_server_settings(self.cfg, self.app_base, self.active_server_id, server_dir, self.logger)
-
-    def _mark_stop_requested(self) -> None:
-        self._stop_requested.set()
-
-    def _clear_stop_requested(self) -> None:
-        self._stop_requested.clear()
-
     def _should_auto_restart(self, exit_code: Optional[int]) -> bool:
-        if exit_code is None:
-            return False
-        if exit_code not in AUTO_RESTART_EXIT_CODES:
-            return False
-        if self._stop_requested.is_set():
-            return False
-        if self._is_busy():
-            return False
-        return True
+        return self._runtime_state.should_auto_restart(
+            exit_code,
+            busy=self._is_busy(),
+            auto_restart_exit_codes=AUTO_RESTART_EXIT_CODES,
+        )
 
     def _auto_restart_server(self, exit_code: Optional[int]) -> None:
         if not self._should_auto_restart(exit_code):
@@ -2231,45 +2120,11 @@ class ServerManagerApp:
             self.cfg = self._collect_vars_to_cfg()
             self._save_active_server_config(self.cfg)
 
-            server_dir = Path(self.cfg.server_dir)
             if self.cfg.update_on_startup:
                 self.logger.info("Update on startup enabled -> updating server install.")
-                self._update_server_install(validate=None)
+                self._runtime_service.update_install(self.global_cfg, self.cfg, validate=None)
 
-            exe = ark_server_exe(server_dir)
-            if not exe.exists():
-                raise FileNotFoundError(f"Server EXE not found: {exe}")
-
-            if self.cfg.enable_rcon and not (self.cfg.admin_password or "").strip():
-                raise RuntimeError("Admin/RCON password is empty. Set 'Admin Password (RCON/Admin)' before starting.")
-
-            self._stage_required_configs_for_start()
-            apply_staging_to_server(self.app_base, self.active_server_id, server_dir, self.logger)
-
-            # RCON FIX: capture *runtime* values used to start this server instance
-            self._capture_runtime_rcon(self.cfg)
-            self._clear_stop_requested()
-
-            cmd = build_server_command(self.cfg)
-            self.logger.info("Starting server...")
-            self.logger.info(" ".join(cmd))
-
-            with self._server_proc_lock:
-                if self._server_proc and self._server_proc.poll() is None:
-                    raise RuntimeError("Server already running")
-
-                self._stop_log_reader.clear()
-                self._server_proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(exe.parent),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                    universal_newlines=True,
-                    creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
-                )
-                pid = self._server_proc.pid
+            pid = self._runtime_service.start(self._runtime_state, self.active_server_id, self.cfg)
 
             threading.Thread(target=self._server_log_reader, daemon=True).start()
             if pid is not None:
@@ -2279,61 +2134,10 @@ class ServerManagerApp:
         self._run_task("Start Server", job)
 
     def _server_log_reader(self) -> None:
-        with self._server_proc_lock:
-            p = self._server_proc
-        if not p or not p.stdout:
-            return
-
-        try:
-            for line in p.stdout:
-                if self._stop_log_reader.is_set():
-                    break
-                self.logger.info(line.rstrip())
-        except Exception as e:
-            self.logger.info(f"Log reader stopped: {e}")
-        finally:
-            code: Optional[int] = None
-            try:
-                code = p.poll()
-                if code is not None:
-                    self.logger.info(f"Server exited with code {code}")
-            except Exception:
-                pass
-            with self._server_proc_lock:
-                if self._server_proc is p:
-                    self._server_proc = None
-
-            # RCON FIX: server is gone -> runtime snapshot is no longer valid
-            self._clear_runtime_rcon()
-
-            self._auto_restart_server(code)
-
-            self._discord_stop_notifications(requested=False, exit_code=code)
-
-            self._ui(self._refresh_buttons)
-
-    def _rcon_try(self, cmd: str, *, timeout: float = 4.0) -> str:
-        if not self.cfg.enable_rcon:
-            raise RCONError("RCON is disabled in the active profile.")
-
-        host, port, password = self._current_rcon_params()
-
-        if not password:
-            raise RCONError("Admin password is empty.")
-
-        try:
-            with self._rcon_factory(host, port, password, float(timeout)) as rcon:
-                return str(rcon.command(cmd) or "").strip()
-        except RCONAuthError as e:
-            raise RCONAuthError(
-                f"RCON auth failed ({host}:{port}). Check AdminPassword and server RCON settings."
-            ) from e
-        except RCONConnectionError as e:
-            raise RCONConnectionError(
-                f"RCON connection failed ({host}:{port}). Is the server running and port reachable?"
-            ) from e
-        except Exception as e:
-            raise RCONError(f"RCON command failed: {type(e).__name__}: {e}") from e
+        code = self._runtime_service.stream_logs(self._runtime_state)
+        self._auto_restart_server(code)
+        self._discord_stop_notifications(requested=False, exit_code=code)
+        self._ui(self._refresh_buttons)
 
     def send_rcon(self) -> None:
         cmd = self.var_rcon_cmd.get().strip()
@@ -2345,7 +2149,7 @@ class ServerManagerApp:
             self._save_active_server_config(self.cfg)
 
             self.logger.info(f"RCON> {cmd}")
-            out = self._rcon_try(cmd, timeout=5.0)
+            out = self._runtime_service.run_rcon(self._runtime_state, self.cfg, cmd, timeout=5.0)
             self.logger.info(out if out else "(no response)")
 
             if cmd not in self.cfg.rcon_saved_commands:
@@ -2384,57 +2188,12 @@ class ServerManagerApp:
             pass
 
     def _stop_server_impl(self, inline: bool) -> None:
-        with self._server_proc_lock:
-            p = self._server_proc
+        result = self._runtime_service.stop(self._runtime_state, self.active_server_id, self.cfg, inline=inline)
 
-        if not p or p.poll() is not None:
-            if not inline:
-                self.logger.info("Server not running.")
-            # RCON FIX: ensure snapshot cleared if process already ended
-            self._clear_runtime_rcon()
-            return
-
-        if self.cfg.enable_rcon:
-            try:
-                self.logger.info("RCON: SaveWorld")
-                _ = self._rcon_try("SaveWorld", timeout=6.0)
-            except Exception as e:
-                self.logger.info(f"RCON SaveWorld failed: {e}")
-
-            try:
-                self.logger.info("RCON: DoExit")
-                _ = self._rcon_try("DoExit", timeout=6.0)
-            except Exception as e:
-                self.logger.info(f"RCON DoExit failed -> terminate process: {e}")
-
-        t_end = time.time() + 20
-        while time.time() < t_end and p.poll() is None:
-            time.sleep(0.5)
-
-        if p.poll() is None:
-            self.logger.info("Terminating server process...")
-            self._stop_log_reader.set()
-            p.terminate()
-            try:
-                p.wait(timeout=12)
-            except subprocess.TimeoutExpired:
-                self.logger.info("Killing server process...")
-                p.kill()
-                p.wait(timeout=5)
-
-        with self._server_proc_lock:
-            self._server_proc = None
-
-        # RCON FIX: server stopped -> snapshot invalid
-        self._clear_runtime_rcon()
-
-        self.logger.info("Server stopped.")
-
-        if self.cfg.backup_on_stop:
-            backup_path = backup_server(self.cfg, self.app_base, self.logger)
+        if self.cfg.backup_on_stop and result.was_running:
+            backup_path = result.backup_path
             self._ui(lambda: self._set_backup_status(backup_path, label="Backup on stop"))
 
-        restore_baseline_to_server(self.app_base, self.active_server_id, Path(self.cfg.server_dir), self.logger)
         if not inline:
             self._ui(self._refresh_buttons)
 
@@ -2444,7 +2203,7 @@ class ServerManagerApp:
             self._save_active_server_config(self.cfg)
             was_running = self._is_server_running()
             if was_running:
-                self._mark_stop_requested()
+                self._runtime_state.mark_stop_requested()
                 self._discord_request_stop()
             self._stop_server_impl(inline=False)
             if was_running:
@@ -2459,12 +2218,12 @@ class ServerManagerApp:
 
             if self._is_server_running():
                 self.logger.info("Server running -> performing safe stop before update.")
-                self._mark_stop_requested()
+                self._runtime_state.mark_stop_requested()
                 self._discord_request_stop()
                 self._stop_server_impl(inline=True)
                 self._discord_stop_notifications(requested=True)
 
-            self._update_server_install(validate=None)
+            self._runtime_service.update_install(self.global_cfg, self.cfg, validate=None)
 
             self.logger.info("Restarting server after update...")
             self._start_server_inline()
@@ -2479,38 +2238,7 @@ class ServerManagerApp:
         self.update_and_restart_safe()
 
     def _start_server_inline(self) -> None:
-        server_dir = Path(self.cfg.server_dir)
-        exe = ark_server_exe(server_dir)
-        if not exe.exists():
-            raise FileNotFoundError(f"Server EXE not found: {exe}")
-
-        if self.cfg.enable_rcon and not (self.cfg.admin_password or "").strip():
-            raise RuntimeError("Admin/RCON password is empty. Set 'Admin Password (RCON/Admin)' before starting.")
-
-        self._stage_required_configs_for_start()
-        apply_staging_to_server(self.app_base, self.active_server_id, server_dir, self.logger)
-
-        # RCON FIX: capture runtime values for this running instance
-        self._capture_runtime_rcon(self.cfg)
-        self._clear_stop_requested()
-
-        cmd = build_server_command(self.cfg)
-        self.logger.info("Starting server (inline)...")
-        self.logger.info(" ".join(cmd))
-
-        with self._server_proc_lock:
-            self._stop_log_reader.clear()
-            self._server_proc = subprocess.Popen(
-                cmd,
-                cwd=str(exe.parent),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                universal_newlines=True,
-                creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
-            )
-            pid = self._server_proc.pid
+        pid = self._runtime_service.start(self._runtime_state, self.active_server_id, self.cfg)
 
         threading.Thread(target=self._server_log_reader, daemon=True).start()
         if pid is not None:
@@ -2521,7 +2249,7 @@ class ServerManagerApp:
         def job() -> None:
             self.cfg = self._collect_vars_to_cfg()
             self._save_active_server_config(self.cfg)
-            backup_path = backup_server(self.cfg, self.app_base, self.logger)
+            backup_path = self._runtime_service.backup_now(self.cfg)
             self._ui(lambda: self._set_backup_status(backup_path, label="Backup created"))
 
         self._run_task("Backup", job)
