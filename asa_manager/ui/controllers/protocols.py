@@ -23,6 +23,7 @@ class ShellSupportApp(Protocol):
     var_hide_gameanalytics_console_logs: tk.BooleanVar
     var_status: tk.StringVar
     var_backup_on_stop: tk.BooleanVar
+    var_auto_backup_enabled: tk.BooleanVar
     var_map_preset: tk.StringVar
     var_map_custom: tk.StringVar
     var_steamcmd_dir: tk.StringVar
@@ -33,6 +34,7 @@ class ShellSupportApp(Protocol):
     btn_update_restart: ttk.Button
     chk_auto_update_restart: ttk.Checkbutton
     ent_map_custom: ttk.Entry
+    ent_auto_backup_interval: ttk.Entry
 
 
 class BackgroundTaskApp(Protocol):
@@ -139,6 +141,7 @@ class ConfigStateApp(Protocol):
     def _reset_ini_state(self) -> None: ...
     def _sync_console_log_filter_state(self) -> None: ...
     def _sync_backup_label_texts(self) -> None: ...
+    def _sync_auto_backup_input_state(self) -> None: ...
     def _sync_auto_update_scheduler(self) -> None: ...
     def _discord_update_config(self) -> None: ...
     def _set_status(self, status: str) -> None: ...

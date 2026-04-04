@@ -75,6 +75,13 @@ class ShellSupportController:
         except Exception:
             pass
 
+    def sync_auto_backup_input_state(self) -> None:
+        enabled = bool(self.app.var_auto_backup_enabled.get())
+        try:
+            self.app.ent_auto_backup_interval.configure(state=("normal" if enabled else "disabled"))
+        except Exception:
+            pass
+
     def write_banner(self) -> None:
         server_cfg_path = self.deps.server_config_path(self.app.app_base, self.app.active_server_id)
         self.app.logger.info(

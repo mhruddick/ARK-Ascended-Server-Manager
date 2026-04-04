@@ -265,6 +265,7 @@ class ServerManagerApp:
         btn_update_restart: ttk.Button
         btn_update_validate: ttk.Button
         canvas_ticks: tk.Canvas
+        chk_auto_backup: ttk.Checkbutton
         chk_backup_on_stop: ttk.Checkbutton
         chk_auto_update_restart: ttk.Checkbutton
         cmb_discord_mention_mode: ttk.Combobox
@@ -273,6 +274,7 @@ class ServerManagerApp:
         cmb_rcon_saved: ttk.Combobox
         cmb_server_profile: ttk.Combobox
         ent_custom_start_args: ttk.Entry
+        ent_auto_backup_interval: ttk.Entry
         ent_ini_value: ttk.Entry
         ent_map_custom: ttk.Entry
         ent_rcon_cmd: ttk.Entry
@@ -806,6 +808,9 @@ class ServerManagerApp:
 
     def _sync_backup_label_texts(self) -> None:
         self._shell_support.sync_backup_label_texts()
+
+    def _sync_auto_backup_input_state(self) -> None:
+        self._shell_support.sync_auto_backup_input_state()
 
     def _write_banner(self) -> None:
         self._shell_support.write_banner()

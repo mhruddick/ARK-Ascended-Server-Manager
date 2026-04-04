@@ -187,20 +187,38 @@ def build_server_tab(
     backup_frame.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(10, 0))
     backup_frame.columnconfigure(1, weight=1)
 
+    app.chk_auto_backup = ttk.Checkbutton(
+        backup_frame,
+        text="Automatic Backups",
+        variable=app.var_auto_backup_enabled,
+        command=app._sync_auto_backup_input_state,
+    )
+    app.chk_auto_backup.grid(row=0, column=0, sticky="w")
+
+    ttk.Label(backup_frame, text="Backup Interval (minutes)").grid(row=0, column=1, sticky="w", padx=(6, 0))
+    app.ent_auto_backup_interval = ttk.Entry(
+        backup_frame,
+        textvariable=app.var_auto_backup_interval_min,
+        validate="key",
+        validatecommand=vcmd,
+        width=10,
+    )
+    app.ent_auto_backup_interval.grid(row=0, column=2, sticky="w", padx=(6, 0))
+
     app.chk_backup_on_stop = ttk.Checkbutton(
         backup_frame,
         text="Backup on Stop",
         variable=app.var_backup_on_stop,
         command=app._sync_backup_label_texts,
     )
-    app.chk_backup_on_stop.grid(row=0, column=0, sticky="w")
+    app.chk_backup_on_stop.grid(row=1, column=0, sticky="w")
 
-    ttk.Label(backup_frame, text="Backup Directory").grid(row=1, column=0, sticky="w")
-    ttk.Entry(backup_frame, textvariable=app.var_backup_dir).grid(row=1, column=1, sticky="ew", padx=6)
-    ttk.Button(backup_frame, text="Browse", command=app._browse_backup_dir).grid(row=1, column=2, padx=(6, 0))
+    ttk.Label(backup_frame, text="Backup Directory").grid(row=2, column=0, sticky="w")
+    ttk.Entry(backup_frame, textvariable=app.var_backup_dir).grid(row=2, column=1, sticky="ew", padx=6)
+    ttk.Button(backup_frame, text="Browse", command=app._browse_backup_dir).grid(row=2, column=2, padx=(6, 0))
 
-    ttk.Label(backup_frame, text="Retention (zip count)").grid(row=2, column=0, sticky="w")
-    ttk.Entry(backup_frame, textvariable=app.var_backup_retention, validate="key", validatecommand=vcmd).grid(row=2, column=1, sticky="ew", padx=6)
+    ttk.Label(backup_frame, text="Retention (zip count)").grid(row=3, column=0, sticky="w")
+    ttk.Entry(backup_frame, textvariable=app.var_backup_retention, validate="key", validatecommand=vcmd).grid(row=3, column=1, sticky="ew", padx=6)
 
     ttk.Checkbutton(
         lf_ops,

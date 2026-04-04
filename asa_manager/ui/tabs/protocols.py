@@ -25,6 +25,8 @@ class ServerTabApp(Protocol):
     var_auto_update_restart: tk.BooleanVar
     var_auto_update_time: tk.StringVar
     var_backup_on_stop: tk.BooleanVar
+    var_auto_backup_enabled: tk.BooleanVar
+    var_auto_backup_interval_min: tk.StringVar
     var_backup_dir: tk.StringVar
     var_backup_retention: tk.StringVar
     var_auto_start_on_launch: tk.BooleanVar
@@ -44,7 +46,9 @@ class ServerTabApp(Protocol):
     btn_backup_now: ttk.Button
     chk_auto_update_restart: ttk.Checkbutton
     btn_auto_update_test: ttk.Button
+    chk_auto_backup: ttk.Checkbutton
     chk_backup_on_stop: ttk.Checkbutton
+    ent_auto_backup_interval: ttk.Entry
 
     def _on_server_profile_selected(self) -> None: ...
     def _add_server_profile(self) -> None: ...
@@ -62,6 +66,7 @@ class ServerTabApp(Protocol):
     def _sync_auto_update_scheduler(self) -> None: ...
     def auto_update_test(self) -> None: ...
     def _browse_backup_dir(self) -> None: ...
+    def _sync_auto_backup_input_state(self) -> None: ...
     def _sync_backup_label_texts(self) -> None: ...
     def _sync_console_log_filter_state(self) -> None: ...
 

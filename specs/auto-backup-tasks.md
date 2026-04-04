@@ -13,7 +13,7 @@ Each task below is intended to be independently completable. A fresh subagent sh
    - Validate with editor diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-2. [ ] Add the `Server` tab UI and typing surface for automatic backups
+2. [x] Add the `Server` tab UI and typing surface for automatic backups
    - Add `Automatic Backups` and `Backup Interval (minutes)` controls to the `Backup` panel in `asa_manager/ui/tabs/server_tab.py`, above `Backup on Stop`, matching the layout described in `specs/auto-backup.md`.
    - Reuse the existing integer-only validation pattern for the interval entry.
    - Add the required Tk variables and widget attributes to `ServerManagerApp` and its `TYPE_CHECKING` declarations.

@@ -374,6 +374,7 @@ class ConfigStateController:
             backup_dir = ""
         self.app.var_backup_dir.set(backup_dir)
         self.app.var_backup_retention.set(str(cfg.backup_retention))
+        self.app._sync_auto_backup_input_state()
 
         self.app.var_auto_update_restart.set(cfg.auto_update_restart)
         self.app.var_auto_update_time.set(cfg.auto_update_time or self.deps.default_schedule_time)
@@ -632,6 +633,13 @@ class ConfigStateController:
             self.app.var_backup_on_stop.trace_add(
                 "write",
                 lambda *_: self.app._sync_backup_label_texts(),
+            )
+        except Exception:
+            pass
+        try:
+            self.app.var_auto_backup_enabled.trace_add(
+                "write",
+                lambda *_: self.app._sync_auto_backup_input_state(),
             )
         except Exception:
             pass
