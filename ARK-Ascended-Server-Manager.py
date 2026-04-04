@@ -56,7 +56,8 @@ from asa_manager.services.ini_staging import (
 )
 from asa_manager.services.dependency_installer import install_asa_certificates
 from asa_manager.services.server_runtime import ServerProcessState, ServerRuntimeService
-from asa_manager.ui.controllers import ConfigStateController, ConfigStateDeps
+from asa_manager.ui.controllers.config_state import ConfigStateController, ConfigStateDeps
+from asa_manager.ui.controllers.ini_editor import IniEditorController, IniEditorDeps
 from asa_manager.ui.logging_support import LOG_FILE_NAME, build_console_logger, build_logger
 from asa_manager.ui.tabs import (
     build_advanced_tab,
@@ -465,6 +466,13 @@ class ServerManagerApp:
                 safe_int=safe_int,
             ),
         )
+        self._ini_controller = IniEditorController(
+            self,
+            IniEditorDeps(
+                ini_apply_debounce_ms=INI_APPLY_DEBOUNCE_MS,
+                open_in_explorer=open_in_explorer,
+            ),
+        )
 
         self._init_vars()
         self._build_layout()
@@ -684,14 +692,7 @@ class ServerManagerApp:
         self._config_state.remove_server_profile()
 
     def _reset_ini_state(self) -> None:
-        self._ini_loaded_target = None
-        self._ini_paths_current = None
-        self._ini_doc = None
-        self._ini_items_index = {}
-        try:
-            self.lbl_ini_target.configure(text="(not loaded)")
-        except Exception:
-            pass
+        self._ini_controller.reset_state()
 
     # ---------------------------------------------------------------------
     # Console filter (GUI only)
@@ -1388,282 +1389,52 @@ class ServerManagerApp:
     # INI Editor
     # ---------------------------------------------------------------------
     def _ini_load_target(self, target: str) -> None:
-        self.cfg = self._collect_vars_to_cfg()
-        self._save_active_server_config(self.cfg)
-
-        server_dir = Path(self.cfg.server_dir)
-        ensure_dir(server_root(self.app_base, self.active_server_id) / BASELINE_DIR_NAME)
-
-        paths = ini_stage_paths(self.app_base, self.active_server_id, server_dir, target)
-        ensure_ini_staging_synced(paths, server_running=self._is_server_running(), logger=self.logger)
-
-        self._ini_loaded_target = target
-        self._ini_paths_current = paths
-        self._ini_doc = read_ini(paths.stage)
-
-        if target == "gus":
-            self.lbl_ini_target.configure(text=f"Editing STAGED GameUserSettings.ini  |  {paths.stage}")
-        else:
-            self.lbl_ini_target.configure(text=f"Editing STAGED Game.ini  |  {paths.stage}")
-
-        if not self.var_ini_add_section.get().strip():
-            self.var_ini_add_section.set("ServerSettings")
-
-        self._ini_refresh_tree()
+        self._ini_controller.load_target(target)
 
     def load_gameusersettings(self) -> None:
-        self._ini_load_target("gus")
+        self._ini_controller.load_gameusersettings()
 
     def load_game_ini(self) -> None:
-        self._ini_load_target("game")
+        self._ini_controller.load_game_ini()
 
     def open_loaded_ini(self) -> None:
-        if not self._ini_paths_current:
-            return
-        paths = self._ini_paths_current
-        open_in_explorer(paths.stage, select_file=True)
-        open_in_explorer(paths.live, select_file=True)
+        self._ini_controller.open_loaded_ini()
 
     def _ini_resync_from_upstream(self) -> None:
-        if not self._ini_paths_current:
-            return
-        ensure_ini_staging_synced(self._ini_paths_current, server_running=self._is_server_running(), logger=self.logger)
-        self._ini_doc = read_ini(self._ini_paths_current.stage)
-        self._ini_refresh_tree()
-        self._set_status("INI resynced")
+        self._ini_controller.resync_from_upstream()
 
     def _ini_refresh_tree(self) -> None:
-        self.tree_ini.delete(*self.tree_ini.get_children())
-        self._ini_items_index.clear()
-
-        if not self._ini_doc:
-            return
-
-        kv_by_section = self._ini_doc.kv_entries_by_section()
-        filt = (self.var_ini_filter.get() or "").strip().lower()
-
-        idx_to_iid: Dict[int, str] = {}
-        selected_idx = self._ini_selected_line_idx
-
-        for section, entries in kv_by_section.items():
-            visible: List[Tuple[int, str, str]] = []
-            for idx, key, val in entries:
-                hay = f"{section}\n{key}\n{val}".lower()
-                if filt and filt not in hay:
-                    continue
-                visible.append((idx, key, val))
-
-            if not visible:
-                continue
-
-            sec_iid = self.tree_ini.insert("", "end", text=f"[{section}]", values=("",))
-            self.tree_ini.item(sec_iid, open=True)
-
-            counts: Dict[str, int] = {}
-            totals: Dict[str, int] = {}
-            for _, key, _ in entries:
-                totals[key.lower()] = totals.get(key.lower(), 0) + 1
-
-            for idx, key, val in visible:
-                key_lower = key.lower()
-                counts[key_lower] = counts.get(key_lower, 0) + 1
-                label = key if totals.get(key_lower, 0) <= 1 else f"{key} [{counts[key_lower]}]"
-                iid = self.tree_ini.insert(sec_iid, "end", text=label, values=(val,))
-                self._ini_items_index[iid] = idx
-                idx_to_iid[idx] = iid
-
-        if selected_idx is not None and selected_idx in idx_to_iid:
-            iid = idx_to_iid[selected_idx]
-            try:
-                self.tree_ini.selection_set(iid)
-                self.tree_ini.see(iid)
-            except Exception:
-                pass
+        self._ini_controller.refresh_tree()
 
     def _ini_on_select(self) -> None:
-        sel = self.tree_ini.selection()
-        if not sel:
-            return
-        iid = sel[0]
-        if iid not in self._ini_items_index:
-            return
-        idx = self._ini_items_index[iid]
-        assert self._ini_doc is not None
-
-        if not (0 <= idx < len(self._ini_doc.lines)):
-            return
-        line = self._ini_doc.lines[idx]
-        if line.kind != "kv":
-            return
-
-        self._ini_selected_line_idx = idx
-        self.var_ini_section.set(line.section)
-        self.var_ini_key.set(line.key)
-
-        if line.section.strip():
-            self.var_ini_add_section.set(line.section)
-
-        val = line.value
-        value_type = self._detect_value_type(str(val))
-        if value_type == "bool":
-            self.ent_ini_value.grid_forget()
-            self.cmb_ini_bool.grid(row=2, column=1, sticky="ew", padx=6, pady=(10, 0))
-            self.var_ini_bool.set("True" if str(val).strip().lower() == "true" else "False")
-            self.scale_ini.configure(state="disabled")
-            self.canvas_ticks.delete("all")
-        else:
-            self.cmb_ini_bool.grid_forget()
-            self.ent_ini_value.grid(row=2, column=1, sticky="ew", padx=6, pady=(10, 0))
-            self.var_ini_value.set(str(val))
-
-            if value_type in ("int", "float"):
-                lo, hi = self._guess_numeric_range(str(val))
-                self.scale_ini.configure(from_=lo, to=hi, state="normal")
-                try:
-                    self.var_ini_scale.set(float(val))
-                except Exception:
-                    self.var_ini_scale.set(float(lo))
-                self._draw_ticks(lo, hi)
-            else:
-                self.scale_ini.configure(state="disabled")
-                self.canvas_ticks.delete("all")
+        self._ini_controller.on_select()
 
     def _detect_value_type(self, s: str) -> str:
-        v = s.strip()
-        if v.lower() in ("true", "false"):
-            return "bool"
-        try:
-            int(v)
-            return "int"
-        except Exception:
-            pass
-        try:
-            float(v)
-            return "float"
-        except Exception:
-            return "str"
+        return self._ini_controller.detect_value_type(s)
 
     def _guess_numeric_range(self, s: str) -> Tuple[float, float]:
-        try:
-            v = float(s)
-        except Exception:
-            return (0.0, 10.0)
-        if -2.0 <= v <= 2.0:
-            return (-5.0, 5.0)
-        if 0.0 <= v <= 5.0:
-            return (0.0, 10.0)
-        if 0.0 <= v <= 100.0:
-            return (0.0, 200.0)
-        return (min(v * 0.5, v - 1.0), max(v * 1.5, v + 1.0))
+        return self._ini_controller.guess_numeric_range(s)
 
     def _draw_ticks(self, lo: float, hi: float) -> None:
-        self.canvas_ticks.delete("all")
-        try:
-            w = self.canvas_ticks.winfo_width()
-            if w <= 1:
-                self.root.after(50, lambda: self._draw_ticks(lo, hi))
-                return
-        except Exception:
-            return
-
-        w = self.canvas_ticks.winfo_width()
-        h = int(self.canvas_ticks["height"])
-        n = 11
-        for i in range(n):
-            x = int((w - 2) * (i / (n - 1))) + 1
-            tick_h = 10 if i in (0, n - 1) or i == (n - 1) // 2 else 6
-            self.canvas_ticks.create_line(x, h, x, h - tick_h)
+        self._ini_controller.draw_ticks(lo, hi)
 
     def _ini_scale_changed(self, _=None) -> None:
-        if self._ini_selected_line_idx is None:
-            return
-        cur = self.var_ini_value.get().strip()
-        value_type = self._detect_value_type(cur)
-        if value_type == "int":
-            self.var_ini_value.set(str(int(round(self.var_ini_scale.get()))))
-        elif value_type == "float":
-            self.var_ini_value.set(f"{self.var_ini_scale.get():.6f}".rstrip("0").rstrip("."))
-        self._ini_schedule_apply()
+        self._ini_controller.scale_changed(_)
 
     def _ini_schedule_apply(self) -> None:
-        if self._ini_apply_after_id:
-            try:
-                self.root.after_cancel(self._ini_apply_after_id)
-            except Exception:
-                pass
-        self._ini_apply_after_id = self.root.after(INI_APPLY_DEBOUNCE_MS, self._ini_apply_now)
+        self._ini_controller.schedule_apply()
 
     def _ini_apply_now(self) -> None:
-        self._ini_apply_after_id = None
-        if not self._ini_doc or not self._ini_loaded_target or not self._ini_paths_current:
-            return
-        if self._ini_selected_line_idx is None:
-            return
-
-        if self.cmb_ini_bool.winfo_ismapped():
-            val = self.var_ini_bool.get().strip()
-        else:
-            val = self.var_ini_value.get()
-
-        self._ini_doc.update_value_at(self._ini_selected_line_idx, val)
-        write_ini(self._ini_paths_current.stage, self._ini_doc)
-
-        self._ini_refresh_tree()
-        self._set_status("INI staged")
+        self._ini_controller.apply_now()
 
     def _ini_append_line(self) -> None:
-        if not self._ini_doc or not self._ini_paths_current:
-            return
-        sec = self.var_ini_add_section.get().strip()
-        key = self.var_ini_add_key.get().strip()
-        val = self.var_ini_add_value.get()
-
-        if not sec or not key:
-            messagebox.showerror("INI", "Section and Key are required.")
-            return
-
-        idx = self._ini_doc.append_kv(sec, key, val)
-        if idx < 0:
-            return
-
-        write_ini(self._ini_paths_current.stage, self._ini_doc)
-        self._ini_selected_line_idx = idx
-        self._ini_refresh_tree()
-        self._set_status("INI line appended")
+        self._ini_controller.append_line()
 
     def _ini_set_line(self) -> None:
-        if not self._ini_doc or not self._ini_paths_current:
-            return
-        sec = self.var_ini_add_section.get().strip()
-        key = self.var_ini_add_key.get().strip()
-        val = self.var_ini_add_value.get()
-
-        if not sec or not key:
-            messagebox.showerror("INI", "Section and Key are required.")
-            return
-
-        self._ini_doc.set(sec, key, val)
-        write_ini(self._ini_paths_current.stage, self._ini_doc)
-        self._ini_refresh_tree()
-        self._set_status("INI key set")
+        self._ini_controller.set_line()
 
     def _ini_delete_selected(self) -> None:
-        if not self._ini_doc or not self._ini_paths_current:
-            return
-        if self._ini_selected_line_idx is None:
-            return
-
-        idx = self._ini_selected_line_idx
-        self._ini_doc.delete_at(idx)
-        write_ini(self._ini_paths_current.stage, self._ini_doc)
-
-        self._ini_selected_line_idx = None
-        self.var_ini_section.set("")
-        self.var_ini_key.set("")
-        self.var_ini_value.set("")
-        self.var_ini_bool.set("")
-        self._ini_refresh_tree()
-        self._set_status("INI line deleted")
+        self._ini_controller.delete_selected()
 
 
 # =============================================================================
