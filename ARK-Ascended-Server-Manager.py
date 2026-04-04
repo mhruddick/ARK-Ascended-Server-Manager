@@ -69,6 +69,18 @@ from asa_manager.services.server_ops import (
     restore_baseline_to_server,
 )
 from asa_manager.services.steamcmd_service import ensure_steamcmd, steamcmd_app_update
+from asa_manager.ui.logging_support import LOG_FILE_NAME, build_console_logger, build_logger
+from asa_manager.ui.window_support import (
+    HoverTooltip,
+    THEME_COLORS,
+    apply_initial_window_geometry,
+    apply_min_window_size,
+    apply_tk_scaling,
+    apply_window_icon,
+    configure_dpi_awareness,
+    configure_modern_theme,
+    set_windows_appusermodel_id,
+)
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
@@ -132,15 +144,12 @@ DATA_DIR_NAME = "Data"
 
 # Data files/folders
 LOG_DIR_NAME = "logs"
-LOG_FILE_NAME = "app.log"
 BACKUP_DIR_NAME = "backups"
 SERVERS_DIR_NAME = "servers"
 LOCKS_DIR_NAME = "locks"
 GLOBAL_CONFIG_NAME = "global.json"
 SERVER_CONFIG_NAME = "server.json"
 DISCORD_STATE_FILE_NAME = "discord_state.json"
-
-LOG_LEVEL = logging.INFO
 
 AUTO_RESTART_EXIT_CODES = {3}
 AUTO_RESTART_DELAY_SEC = 5.0
@@ -152,20 +161,6 @@ DIRECTX_LEGACY_DLLS = [
     "d3dcompiler_43.dll",
     "xinput1_3.dll",
 ]
-
-THEME_COLORS = {
-    "bg": "#f5f7fb",
-    "surface": "#ffffff",
-    "border": "#d7deea",
-    "text": "#1f2937",
-    "muted": "#6b7280",
-    "accent": "#2563eb",
-    "accent_dark": "#1d4ed8",
-    "accent_light": "#e6eefc",
-    "console_bg": "#0b1220",
-    "console_fg": "#e2e8f0",
-    "console_select": "#1e293b",
-}
 
 # =============================================================================
 # PATH / ICON HELPERS
@@ -218,338 +213,6 @@ def resource_path(relative: str) -> str:
     if base:
         return str(Path(base) / relative)
     return str(Path(__file__).resolve().parent / relative)
-
-
-def set_windows_appusermodel_id(app_id: str) -> None:
-    if os.name != "nt":
-        return
-    try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
-    except Exception:
-        pass
-
-
-def _set_tk_window_icon_from_ico(root: tk.Tk, ico_path: str) -> None:
-    """
-    Ensures icon is applied for the actual window (WM_SETICON), not only Tk metadata.
-    This fixes cases where taskbar/window still shows generic icon.
-    """
-    if os.name != "nt":
-        return
-
-    try:
-        hwnd = root.winfo_id()
-        user32 = ctypes.windll.user32
-
-        WM_SETICON = 0x0080
-        ICON_SMALL = 0
-        ICON_BIG = 1
-        IMAGE_ICON = 1
-        LR_LOADFROMFILE = 0x0010
-        LR_DEFAULTSIZE = 0x0040
-
-        hicon_small = user32.LoadImageW(None, ico_path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
-        hicon_big = user32.LoadImageW(None, ico_path, IMAGE_ICON, 32, 32, LR_LOADFROMFILE | LR_DEFAULTSIZE)
-
-        if hicon_small:
-            user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
-        if hicon_big:
-            user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
-    except Exception:
-        pass
-
-
-def _set_tk_window_icon_from_exe(root: tk.Tk) -> None:
-    """
-    Fallback: Extract icon from the running EXE (PyInstaller onefile) and apply via WM_SETICON.
-    """
-    if os.name != "nt":
-        return
-    try:
-        hwnd = root.winfo_id()
-        user32 = ctypes.windll.user32
-        shell32 = ctypes.windll.shell32
-
-        WM_SETICON = 0x0080
-        ICON_SMALL = 0
-        ICON_BIG = 1
-
-        exe_path = os.path.abspath(sys.executable)  # type: ignore[name-defined]
-
-        large = (ctypes.c_void_p * 1)()
-        small = (ctypes.c_void_p * 1)()
-
-        n = shell32.ExtractIconExW(exe_path, 0, large, small, 1)
-        if n <= 0:
-            return
-
-        if small[0]:
-            user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, small[0])
-        if large[0]:
-            user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, large[0])
-    except Exception:
-        pass
-
-
-def apply_window_icon(root: tk.Tk) -> None:
-    """
-    Priority:
-      1) assets/app.ico (when running from sources or bundled as data)
-      2) icon extracted from sys.executable (PyInstaller --icon)
-    """
-    ico = resource_path(r"assets\app.ico")
-    try:
-        if Path(ico).exists():
-            root.iconbitmap(ico)
-            _set_tk_window_icon_from_ico(root, ico)
-        else:
-            _set_tk_window_icon_from_exe(root)
-    except Exception:
-        _set_tk_window_icon_from_exe(root)
-
-
-def configure_modern_theme(root: tk.Tk) -> None:
-    style = ttk.Style()
-    if "clam" in style.theme_names():
-        style.theme_use("clam")
-
-    default_font = tkfont.nametofont("TkDefaultFont")
-    default_font.configure(family="Segoe UI", size=10)
-    tkfont.nametofont("TkTextFont").configure(family="Segoe UI", size=10)
-    tkfont.nametofont("TkHeadingFont").configure(family="Segoe UI Semibold", size=10)
-
-    theme = THEME_COLORS
-    root.configure(bg=theme["bg"])
-
-    style.configure(
-        ".",
-        background=theme["bg"],
-        foreground=theme["text"],
-        bordercolor=theme["border"],
-        lightcolor=theme["border"],
-        darkcolor=theme["border"],
-        troughcolor=theme["bg"],
-        focuscolor=theme["accent"],
-        borderwidth=1,
-    )
-
-    style.configure("TFrame", background=theme["bg"])
-    style.configure("TLabel", background=theme["bg"], foreground=theme["text"])
-    style.configure("TSeparator", background=theme["border"])
-
-    style.configure("TLabelframe", background=theme["bg"], bordercolor=theme["border"])
-    style.configure(
-        "TLabelframe.Label",
-        background=theme["bg"],
-        foreground=theme["text"],
-        font=("Segoe UI Semibold", 10),
-    )
-
-    style.configure(
-        "TButton",
-        background=theme["surface"],
-        foreground=theme["text"],
-        padding=(12, 6),
-        relief="flat",
-        borderwidth=1,
-    )
-    style.map(
-        "TButton",
-        background=[
-            ("active", theme["accent_light"]),
-            ("pressed", theme["accent_light"]),
-            ("disabled", theme["bg"]),
-        ],
-        foreground=[("disabled", theme["muted"])],
-    )
-
-    style.configure(
-        "TEntry",
-        fieldbackground=theme["surface"],
-        foreground=theme["text"],
-        padding=4,
-    )
-    style.configure(
-        "TCombobox",
-        fieldbackground=theme["surface"],
-        background=theme["surface"],
-        foreground=theme["text"],
-        padding=4,
-    )
-    style.map(
-        "TCombobox",
-        fieldbackground=[("readonly", theme["surface"])],
-        foreground=[("readonly", theme["text"])],
-        selectbackground=[("readonly", theme["accent_light"])],
-    )
-
-    style.configure("TCheckbutton", background=theme["bg"], foreground=theme["text"])
-    style.configure("TRadiobutton", background=theme["bg"], foreground=theme["text"])
-    style.configure("TScale", background=theme["bg"], troughcolor=theme["border"])
-
-    style.configure("TNotebook", background=theme["bg"], borderwidth=0)
-    style.configure(
-        "TNotebook.Tab",
-        background=theme["bg"],
-        foreground=theme["muted"],
-        padding=(14, 8),
-    )
-    style.map(
-        "TNotebook.Tab",
-        background=[("selected", theme["surface"])],
-        foreground=[("selected", theme["text"])],
-    )
-
-    style.configure(
-        "Treeview",
-        background=theme["surface"],
-        fieldbackground=theme["surface"],
-        foreground=theme["text"],
-        rowheight=24,
-        bordercolor=theme["border"],
-    )
-    style.map(
-        "Treeview",
-        background=[("selected", theme["accent"])],
-        foreground=[("selected", "#ffffff")],
-    )
-    style.configure(
-        "Treeview.Heading",
-        background=theme["bg"],
-        foreground=theme["text"],
-        relief="flat",
-        padding=(8, 6),
-    )
-
-    style.configure(
-        "Vertical.TScrollbar",
-        background=theme["border"],
-        troughcolor=theme["bg"],
-        arrowcolor=theme["text"],
-    )
-    style.configure(
-        "Horizontal.TScrollbar",
-        background=theme["border"],
-        troughcolor=theme["bg"],
-        arrowcolor=theme["text"],
-    )
-
-
-def configure_dpi_awareness() -> None:
-    if os.name != "nt":
-        return
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        return
-    except Exception:
-        pass
-    try:
-        ctypes.windll.user32.SetProcessDPIAware()
-    except Exception:
-        pass
-
-
-def apply_tk_scaling(root: tk.Tk) -> None:
-    try:
-        dpi = root.winfo_fpixels("1i")
-        scaling = max(1.0, dpi / 72.0)
-        root.tk.call("tk", "scaling", scaling)
-    except Exception:
-        pass
-
-
-def _scaled_dimension(root: tk.Tk, size: int) -> int:
-    try:
-        scaling = float(root.tk.call("tk", "scaling"))
-    except Exception:
-        scaling = 1.0
-    return max(1, int(size * scaling))
-
-
-class HoverTooltip:
-    def __init__(self, widget: tk.Widget, text: str, delay_ms: int = 500) -> None:
-        self.widget = widget
-        self.text = text
-        self.delay_ms = delay_ms
-        self._after_id: Optional[str] = None
-        self._tip_window: Optional[tk.Toplevel] = None
-
-        self.widget.bind("<Enter>", self._schedule, add="+")
-        self.widget.bind("<Leave>", self._hide, add="+")
-        self.widget.bind("<ButtonPress>", self._hide, add="+")
-        self.widget.bind("<FocusOut>", self._hide, add="+")
-
-    def _schedule(self, _event: tk.Event) -> None:
-        self._cancel()
-        self._after_id = self.widget.after(self.delay_ms, self._show)
-
-    def _cancel(self) -> None:
-        if self._after_id:
-            try:
-                self.widget.after_cancel(self._after_id)
-            except Exception:
-                pass
-            self._after_id = None
-
-    def _show(self) -> None:
-        if self._tip_window or not self.text:
-            return
-        theme = THEME_COLORS
-        self._tip_window = tk.Toplevel(self.widget)
-        self._tip_window.overrideredirect(True)
-        try:
-            self._tip_window.attributes("-topmost", True)
-        except Exception:
-            pass
-
-        frame = tk.Frame(
-            self._tip_window,
-            background=theme["surface"],
-            borderwidth=1,
-            relief="solid",
-        )
-        label = tk.Label(
-            frame,
-            text=self.text,
-            background=theme["surface"],
-            foreground=theme["text"],
-            padx=8,
-            pady=4,
-        )
-        label.pack()
-        frame.pack()
-
-        self._tip_window.update_idletasks()
-        x = self.widget.winfo_rootx() + 10
-        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
-        self._tip_window.geometry(f"+{x}+{y}")
-
-    def _hide(self, _event: tk.Event) -> None:
-        self._cancel()
-        if self._tip_window:
-            try:
-                self._tip_window.destroy()
-            except Exception:
-                pass
-            self._tip_window = None
-
-
-def apply_min_window_size(root: tk.Tk, width: int, height: int) -> None:
-    scaled_w = _scaled_dimension(root, width)
-    scaled_h = _scaled_dimension(root, height)
-    screen_w = root.winfo_screenwidth()
-    screen_h = root.winfo_screenheight()
-    root.minsize(min(scaled_w, screen_w), min(scaled_h, screen_h))
-
-
-def apply_initial_window_geometry(root: tk.Tk, width: int, height: int) -> None:
-    scaled_w = _scaled_dimension(root, width)
-    scaled_h = _scaled_dimension(root, height)
-    screen_w = root.winfo_screenwidth()
-    screen_h = root.winfo_screenheight()
-    target_w = min(scaled_w, int(screen_w * 0.95))
-    target_h = min(scaled_h, int(screen_h * 0.9))
-    root.geometry(f"{target_w}x{target_h}")
 
 # =============================================================================
 # LOW-LEVEL UTILITIES
@@ -697,81 +360,6 @@ def resolve_data_root() -> Path:
     )
 
 # =============================================================================
-# GUI LOGGING
-# =============================================================================
-
-class TkTextHandler(logging.Handler):
-    def __init__(self, text: tk.Text):
-        super().__init__()
-        self._text = text
-        self._drop_predicate: Callable[[str], bool] = lambda _msg: False
-
-    def set_drop_predicate(self, pred: Callable[[str], bool]) -> None:
-        self._drop_predicate = pred or (lambda _msg: False)
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            raw_msg = record.getMessage()
-            if self._drop_predicate(raw_msg):
-                return
-        except Exception:
-            pass
-
-        msg = self.format(record)
-
-        def append() -> None:
-            self._text.configure(state="normal")
-            self._text.insert("end", msg + "\n")
-            self._text.see("end")
-            self._text.configure(state="disabled")
-
-        try:
-            self._text.after(0, append)
-        except Exception:
-            pass
-
-
-def build_logger(log_dir: Path, text_widget: tk.Text) -> Tuple[logging.Logger, TkTextHandler]:
-    ensure_dir(log_dir)
-    logger = logging.getLogger("asa_manager")
-    logger.setLevel(LOG_LEVEL)
-    logger.handlers.clear()
-    logger.propagate = False
-
-    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%Y-%m-%d %H:%M:%S")
-
-    h_gui = TkTextHandler(text_widget)
-    h_gui.setLevel(LOG_LEVEL)
-    h_gui.setFormatter(fmt)
-    logger.addHandler(h_gui)
-
-    h_file = logging.FileHandler(log_dir / LOG_FILE_NAME, encoding="utf-8")
-    h_file.setLevel(LOG_LEVEL)
-    h_file.setFormatter(fmt)
-    logger.addHandler(h_file)
-
-    return logger, h_gui
-
-
-def build_console_logger() -> logging.Logger:
-    logger = logging.getLogger("asa_manager.cli")
-    logger.setLevel(LOG_LEVEL)
-    logger.handlers.clear()
-    logger.propagate = False
-
-    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%Y-%m-%d %H:%M:%S")
-    stream = sys.stdout or sys.stderr or sys.__stdout__ or sys.__stderr__
-    if stream is None:
-        logger.addHandler(logging.NullHandler())
-        return logger
-
-    handler = logging.StreamHandler(stream)
-    handler.setLevel(LOG_LEVEL)
-    handler.setFormatter(fmt)
-    logger.addHandler(handler)
-    return logger
-
-
 def run_install_certs_mode() -> int:
     logger = build_console_logger()
     logger.info("Running certificate installation mode.")
@@ -3277,7 +2865,7 @@ def launch_gui(cli_options: Optional[RuntimeCliOptions] = None) -> None:
     configure_modern_theme(root)
     apply_initial_window_geometry(root, 1220, 780)
 
-    apply_window_icon(root)
+    apply_window_icon(root, resource_path(r"assets\app.ico"))
 
     if os.name == "nt" and not is_admin() and not opts.no_admin_prompt:
         try:
