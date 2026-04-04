@@ -195,7 +195,7 @@ def build_server_tab(
     )
     app.chk_auto_backup.grid(row=0, column=0, sticky="w")
 
-    ttk.Label(backup_frame, text="Backup Interval (minutes)").grid(row=0, column=1, sticky="w", padx=(6, 0))
+    ttk.Label(backup_frame, text="Backup Interval (m)").grid(row=1, column=0, sticky="w")
     app.ent_auto_backup_interval = ttk.Entry(
         backup_frame,
         textvariable=app.var_auto_backup_interval_min,
@@ -203,7 +203,7 @@ def build_server_tab(
         validatecommand=vcmd,
         width=10,
     )
-    app.ent_auto_backup_interval.grid(row=0, column=2, sticky="w", padx=(6, 0))
+    app.ent_auto_backup_interval.grid(row=1, column=1, sticky="ew", padx=(6, 0))
 
     app.chk_backup_on_stop = ttk.Checkbutton(
         backup_frame,
@@ -211,14 +211,14 @@ def build_server_tab(
         variable=app.var_backup_on_stop,
         command=app._sync_backup_label_texts,
     )
-    app.chk_backup_on_stop.grid(row=1, column=0, sticky="w")
+    app.chk_backup_on_stop.grid(row=2, column=0, sticky="w")
 
-    ttk.Label(backup_frame, text="Backup Directory").grid(row=2, column=0, sticky="w")
-    ttk.Entry(backup_frame, textvariable=app.var_backup_dir).grid(row=2, column=1, sticky="ew", padx=6)
-    ttk.Button(backup_frame, text="Browse", command=app._browse_backup_dir).grid(row=2, column=2, padx=(6, 0))
+    ttk.Label(backup_frame, text="Backup Directory").grid(row=3, column=0, sticky="w")
+    ttk.Entry(backup_frame, textvariable=app.var_backup_dir).grid(row=3, column=1, sticky="ew", padx=6)
+    ttk.Button(backup_frame, text="Browse", command=app._browse_backup_dir).grid(row=3, column=2, padx=(6, 0))
 
-    ttk.Label(backup_frame, text="Retention (zip count)").grid(row=3, column=0, sticky="w")
-    ttk.Entry(backup_frame, textvariable=app.var_backup_retention, validate="key", validatecommand=vcmd).grid(row=3, column=1, sticky="ew", padx=6)
+    ttk.Label(backup_frame, text="Retention (zip count)").grid(row=4, column=0, sticky="w")
+    ttk.Entry(backup_frame, textvariable=app.var_backup_retention, validate="key", validatecommand=vcmd).grid(row=4, column=1, sticky="ew", padx=6)
 
     ttk.Checkbutton(
         lf_ops,
