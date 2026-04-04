@@ -26,6 +26,9 @@ from asa_manager.services.steamcmd_service import ensure_steamcmd, steamcmd_app_
 
 RconFactory = Callable[[str, int, str, float], Any]
 ARK_ASA_APP_ID = 2430930
+READY_FOR_PLAYERS_LOG_MARKERS: tuple[str, ...] = (
+    "!BLoggedOn()",
+)
 
 
 @dataclass
@@ -60,6 +63,7 @@ class ServerProcessState:
     process_lock: threading.Lock = field(default_factory=threading.Lock)
     stop_log_reader: threading.Event = field(default_factory=threading.Event)
     stop_requested: threading.Event = field(default_factory=threading.Event)
+    server_ready_for_players: threading.Event = field(default_factory=threading.Event)
     runtime_rcon: RuntimeRconState = field(default_factory=RuntimeRconState)
 
     def is_running(self) -> bool:
@@ -74,12 +78,26 @@ class ServerProcessState:
     def set_process(self, process: Optional[subprocess.Popen[str]]) -> None:
         with self.process_lock:
             self.process = process
+        if process is None:
+            self.clear_ready_for_players()
 
     def mark_stop_requested(self) -> None:
         self.stop_requested.set()
 
     def clear_stop_requested(self) -> None:
         self.stop_requested.clear()
+
+    def mark_ready_for_players(self) -> None:
+        self.server_ready_for_players.set()
+
+    def clear_ready_for_players(self) -> None:
+        self.server_ready_for_players.clear()
+
+    def is_ready_for_players(self) -> bool:
+        return self.server_ready_for_players.is_set()
+
+    def wait_for_ready_for_players(self, timeout: Optional[float] = None) -> bool:
+        return self.server_ready_for_players.wait(timeout=timeout)
 
     def should_auto_restart(self, exit_code: Optional[int], *, busy: bool, auto_restart_exit_codes: set[int]) -> bool:
         if exit_code is None:
@@ -155,6 +173,7 @@ class ServerRuntimeService:
             if state.process and state.process.poll() is None:
                 raise RuntimeError("Server already running")
 
+            state.clear_ready_for_players()
             state.stop_log_reader.clear()
             state.process = subprocess.Popen(
                 cmd,
@@ -168,6 +187,20 @@ class ServerRuntimeService:
             )
             return state.process.pid
 
+    def _is_ready_for_players_log_line(self, line: str) -> bool:
+        text = (line or "").strip()
+        if not text:
+            return False
+        return any(marker in text for marker in READY_FOR_PLAYERS_LOG_MARKERS)
+
+    def _update_ready_state_from_log_line(self, state: ServerProcessState, line: str) -> None:
+        if state.is_ready_for_players():
+            return
+        if not self._is_ready_for_players_log_line(line):
+            return
+        state.mark_ready_for_players()
+        self.logger.info("[Runtime] Server ready for player logins detected.")
+
     def stream_logs(self, state: ServerProcessState) -> Optional[int]:
         process = state.get_process()
         if not process or not process.stdout:
@@ -178,7 +211,9 @@ class ServerRuntimeService:
             for line in process.stdout:
                 if state.stop_log_reader.is_set():
                     break
-                self.logger.info(line.rstrip())
+                text = line.rstrip()
+                self.logger.info(text)
+                self._update_ready_state_from_log_line(state, text)
         except Exception as exc:
             self.logger.info(f"Log reader stopped: {exc}")
         finally:
@@ -193,6 +228,7 @@ class ServerRuntimeService:
                 if state.process is process:
                     state.process = None
 
+            state.clear_ready_for_players()
             state.runtime_rcon.clear()
 
         return code

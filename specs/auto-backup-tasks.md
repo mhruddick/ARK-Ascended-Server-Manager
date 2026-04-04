@@ -23,7 +23,7 @@ Each task below is intended to be independently completable. A fresh subagent sh
    - Validate with editor diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-3. [ ] Add runtime readiness tracking for the server process
+3. [x] Add runtime readiness tracking for the server process
    - Extend `ServerProcessState` with explicit ready-state tracking so the app can distinguish `process started` from `server ready for players`.
    - Clear that ready-state when a server starts, stops, crashes, or is replaced by an auto-restart or safe restart flow.
    - Update `ServerRuntimeService.stream_logs()` to inspect server stdout and set the ready signal when the chosen readiness marker is observed.
