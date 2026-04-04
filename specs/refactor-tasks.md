@@ -4,7 +4,7 @@ This plan covers the remaining refactor work implied by the current branch state
 
 Each task below is intended to be self-contained. A fresh subagent should be able to pick up any single task, complete it, validate it, update this checklist item from `[ ]` to `[x]`, and commit the work without needing extra branch history.
 
-1. [ ] Strongly type the controller app contracts
+1. [x] Strongly type the controller app contracts
    - Add a controller-facing protocol module under `asa_manager/ui/controllers/` that defines the structural app contracts required by `ConfigStateController` and `IniEditorController`.
    - Replace the controllers' `app: Any` constructor parameters with the new protocol types.
    - Extend `ServerManagerApp`'s `TYPE_CHECKING` declarations and related imports so the concrete app shell satisfies the stronger controller contracts without circular imports.

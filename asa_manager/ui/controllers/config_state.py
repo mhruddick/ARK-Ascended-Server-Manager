@@ -13,6 +13,7 @@ from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
 from asa_manager.domain.paths import BACKUP_DIR_NAME, server_config_path, server_lock_path
 from asa_manager.domain.schedule import normalize_time_hhmm, parse_time_hhmm
 from asa_manager.persistence.config_store import ServerConfigStore
+from asa_manager.ui.controllers.protocols import ConfigStateApp
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ class ConfigStateDeps:
 
 
 class ConfigStateController:
-    def __init__(self, app: Any, deps: ConfigStateDeps):
+    def __init__(self, app: ConfigStateApp, deps: ConfigStateDeps):
         self.app = app
         self.deps = deps
 

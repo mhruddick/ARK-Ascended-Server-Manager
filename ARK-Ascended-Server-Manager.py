@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
 if TYPE_CHECKING:
+    from asa_manager.ui.controllers.protocols import ConfigStateApp, IniEditorApp
     from asa_manager.ui.window_support import HoverTooltip
 
 from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
@@ -378,6 +379,97 @@ def run_install_certs_mode() -> int:
 
 class ServerManagerApp:
     if TYPE_CHECKING:
+        root: tk.Tk
+        app_base: Path
+        logger: logging.Logger
+        global_store: GlobalConfigStore
+        global_cfg: GlobalConfig
+        active_server_id: str
+        server_store: Optional[ServerConfigStore]
+        cfg: AppConfig
+        _global_migrated: bool
+        _server_migrated: bool
+        _server_warnings: List[str]
+        _server_id_order: List[str]
+        _autosave_after_id: Optional[str]
+        _autosave_guard: bool
+        _ini_loaded_target: Optional[str]
+        _ini_doc: Optional[IniDocument]
+        _ini_items_index: Dict[str, int]
+        _ini_apply_after_id: Optional[str]
+        _ini_selected_line_idx: Optional[int]
+        _ini_paths_current: Optional[IniStagePaths]
+
+        var_server_profile: tk.StringVar
+        var_steamcmd_dir: tk.StringVar
+        var_server_dir: tk.StringVar
+        var_map_preset: tk.StringVar
+        var_map_custom: tk.StringVar
+        var_server_name: tk.StringVar
+        var_port: tk.StringVar
+        var_query_port: tk.StringVar
+        var_max_players: tk.StringVar
+        var_server_platform_crossplay: tk.BooleanVar
+        var_join_password: tk.StringVar
+        var_admin_password: tk.StringVar
+        var_enable_battleye: tk.BooleanVar
+        var_automanaged_mods: tk.BooleanVar
+        var_validate_on_update: tk.BooleanVar
+        var_enable_rcon: tk.BooleanVar
+        var_rcon_host: tk.StringVar
+        var_rcon_port: tk.StringVar
+        var_discord_enable: tk.BooleanVar
+        var_discord_webhook_url: tk.StringVar
+        var_discord_poll_interval_min: tk.StringVar
+        var_discord_notify_start: tk.BooleanVar
+        var_discord_notify_stop: tk.BooleanVar
+        var_discord_notify_join: tk.BooleanVar
+        var_discord_notify_leave: tk.BooleanVar
+        var_discord_notify_crash: tk.BooleanVar
+        var_discord_include_player_id: tk.BooleanVar
+        var_discord_mention_mode: tk.StringVar
+        var_discord_mention_map_json: tk.StringVar
+        var_backup_on_stop: tk.BooleanVar
+        var_backup_dir: tk.StringVar
+        var_backup_retention: tk.StringVar
+        var_auto_update_restart: tk.BooleanVar
+        var_auto_start_on_launch: tk.BooleanVar
+        var_auto_update_time: tk.StringVar
+        var_update_on_startup: tk.BooleanVar
+        var_hide_gameanalytics_console_logs: tk.BooleanVar
+        var_cluster_enable: tk.BooleanVar
+        var_cluster_id: tk.StringVar
+        var_cluster_custom_path_enable: tk.BooleanVar
+        var_cluster_dir_override: tk.StringVar
+        var_no_transfer_from_filtering: tk.BooleanVar
+        var_alt_save_directory_name: tk.StringVar
+        var_dino_mode: tk.StringVar
+        var_log_servergamelog: tk.BooleanVar
+        var_log_servergamelogincludetribelogs: tk.BooleanVar
+        var_log_serverrconoutputtribelogs: tk.BooleanVar
+        var_m_disablecustomcosmetics: tk.BooleanVar
+        var_m_autodestroystructures: tk.BooleanVar
+        var_m_forcerespawndinos: tk.BooleanVar
+        var_m_nowildbabies: tk.BooleanVar
+        var_m_forceallowcaveflyers: tk.BooleanVar
+        var_m_disabledinonetrangescaling: tk.BooleanVar
+        var_m_unstasisdinoobstructioncheck: tk.BooleanVar
+        var_m_alwaystickdedicatedskeletalmeshes: tk.BooleanVar
+        var_m_disablecharactertracker: tk.BooleanVar
+        var_m_useservernetspeedcheck: tk.BooleanVar
+        var_m_stasiskeepcontrollers: tk.BooleanVar
+        var_m_ignoredupeditems: tk.BooleanVar
+        var_custom_start_args: tk.StringVar
+        var_ini_filter: tk.StringVar
+        var_ini_section: tk.StringVar
+        var_ini_key: tk.StringVar
+        var_ini_value: tk.StringVar
+        var_ini_bool: tk.StringVar
+        var_ini_scale: tk.DoubleVar
+        var_ini_add_section: tk.StringVar
+        var_ini_add_key: tk.StringVar
+        var_ini_add_value: tk.StringVar
+
         btn_auto_update_test: ttk.Button
         btn_backup_now: ttk.Button
         btn_first_install: ttk.Button
@@ -457,6 +549,9 @@ class ServerManagerApp:
         self._ini_paths_current: Optional[IniStagePaths] = None
 
         self._server_id_order: List[str] = []
+        if TYPE_CHECKING:
+            config_state_app: ConfigStateApp = self
+            ini_editor_app: IniEditorApp = self
         self._config_state = ConfigStateController(
             self,
             ConfigStateDeps(

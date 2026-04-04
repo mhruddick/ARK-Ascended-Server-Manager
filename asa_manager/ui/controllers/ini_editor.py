@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Callable, Dict, List, Tuple
 
 from tkinter import messagebox
 
 from asa_manager.domain.paths import BASELINE_DIR_NAME, server_root
 from asa_manager.services.ini_staging import ensure_ini_staging_synced, ini_stage_paths, read_ini, write_ini
+from asa_manager.ui.controllers.protocols import IniEditorApp
 
 
 @dataclass(frozen=True)
@@ -17,7 +18,7 @@ class IniEditorDeps:
 
 
 class IniEditorController:
-    def __init__(self, app: Any, deps: IniEditorDeps):
+    def __init__(self, app: IniEditorApp, deps: IniEditorDeps):
         self.app = app
         self.deps = deps
 
