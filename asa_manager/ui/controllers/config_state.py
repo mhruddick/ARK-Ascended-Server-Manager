@@ -667,4 +667,5 @@ class ConfigStateController:
             self.app._set_status(f"Config invalid: {e}")
 
         self.app._sync_auto_update_scheduler()
+        self.app._sync_auto_backup_scheduler()
         self.app._discord_update_config()

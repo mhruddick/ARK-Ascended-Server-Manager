@@ -917,12 +917,14 @@ class ServerManagerApp:
             threading.Thread(target=self._server_log_reader, daemon=True).start()
             if pid is not None:
                 self._discord_start_notifications(pid)
+            self._ui(self._sync_auto_backup_scheduler)
             self._ui(self._refresh_buttons)
 
         self._run_task("Start Server", job)
 
     def _server_log_reader(self) -> None:
         code = self._runtime_service.stream_logs(self._runtime_state)
+        self._ui(self._sync_auto_backup_scheduler)
         self._auto_restart_server(code)
         self._discord_stop_notifications(requested=False, exit_code=code)
         self._ui(self._refresh_buttons)
@@ -982,6 +984,7 @@ class ServerManagerApp:
             backup_path = result.backup_path
             self._ui(lambda: self._set_backup_status(backup_path, label="Backup on stop"))
 
+        self._ui(self._sync_auto_backup_scheduler)
         if not inline:
             self._ui(self._refresh_buttons)
 
@@ -1031,6 +1034,7 @@ class ServerManagerApp:
         threading.Thread(target=self._server_log_reader, daemon=True).start()
         if pid is not None:
             self._discord_start_notifications(pid)
+        self._ui(self._sync_auto_backup_scheduler)
         self._ui(self._refresh_buttons)
 
     def backup_now(self) -> None:

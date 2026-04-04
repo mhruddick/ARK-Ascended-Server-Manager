@@ -42,7 +42,7 @@ Each task below is intended to be independently completable. A fresh subagent sh
    - Validate with editor diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-5. [ ] Integrate automatic backup scheduling into the app shell lifecycle
+5. [x] Integrate automatic backup scheduling into the app shell lifecycle
    - Add thin delegating methods on `ServerManagerApp` for the automatic-backup scheduler, following the same pattern used for the extracted auto-update scheduler.
    - Synchronize the automatic-backup scheduler when the server starts, when it reaches readiness, when it stops, when it exits unexpectedly, and when autosave applies relevant config changes while the server is running.
    - Keep the feature aligned with existing start, stop, safe update/restart, and auto-restart flows so the scheduler is neither orphaned nor duplicated.

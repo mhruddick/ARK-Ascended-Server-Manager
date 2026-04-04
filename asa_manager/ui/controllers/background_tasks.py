@@ -27,6 +27,7 @@ class BackgroundTaskController:
         self._auto_update_stop = threading.Event()
         self._auto_backup_thread: Optional[threading.Thread] = None
         self._auto_backup_stop = threading.Event()
+        self._auto_backup_signature: Optional[tuple[bool, int]] = None
 
     def ui(self, fn: Callable[[], None]) -> None:
         try:
@@ -82,28 +83,53 @@ class BackgroundTaskController:
             self.app.logger.info("Auto Update & Restart scheduler disabled.")
 
     def sync_auto_backup_scheduler(self) -> None:
+        cfg = self.app.cfg
         try:
-            self.app.cfg = self.deps.collect_vars_to_cfg()
-            self.deps.save_active_server_config(self.app.cfg)
-        except Exception:
-            return
+            cfg = self.deps.collect_vars_to_cfg()
+            self.deps.save_active_server_config(cfg)
+            self.app.cfg = cfg
+        except Exception as exc:
+            self.app.logger.info(f"Automatic backup scheduler using last valid config: {exc}")
 
-        enabled = bool(getattr(self.app.cfg, "auto_backup_enabled", False))
+        enabled = bool(getattr(cfg, "auto_backup_enabled", False))
+        interval_min = int(getattr(cfg, "auto_backup_interval_min", 0) or 0)
         running = self.app._is_server_running()
-        if enabled and running:
-            if self._auto_backup_thread is not None and self._auto_backup_thread.is_alive():
-                self._auto_backup_stop.set()
-            stop_event = threading.Event()
-            self._auto_backup_stop = stop_event
-            self._auto_backup_thread = threading.Thread(target=lambda: self.auto_backup_loop(stop_event), daemon=True)
-            self._auto_backup_thread.start()
-            self.app.logger.info("Automatic backup scheduler enabled; pending server readiness.")
-        else:
-            had_thread = self._auto_backup_thread is not None
+        if not enabled or not running:
+            had_thread = self._auto_backup_thread is not None and self._auto_backup_thread.is_alive()
             self._auto_backup_stop.set()
             self._auto_backup_thread = None
+            self._auto_backup_signature = None
             if had_thread:
                 self.app.logger.info("Automatic backup scheduler disabled.")
+            return
+
+        if interval_min < 1:
+            had_thread = self._auto_backup_thread is not None and self._auto_backup_thread.is_alive()
+            self._auto_backup_stop.set()
+            self._auto_backup_thread = None
+            self._auto_backup_signature = None
+            if had_thread:
+                self.app.logger.info("Automatic backup scheduler disabled: invalid interval.")
+            return
+
+        signature = (enabled, interval_min)
+        if (
+            self._auto_backup_thread is not None
+            and self._auto_backup_thread.is_alive()
+            and self._auto_backup_signature == signature
+        ):
+            return
+
+        if self._auto_backup_thread is not None and self._auto_backup_thread.is_alive():
+            self._auto_backup_stop.set()
+
+        stop_event = threading.Event()
+        self._auto_backup_stop = stop_event
+        self._auto_backup_signature = signature
+        self._auto_backup_thread = threading.Thread(target=lambda: self.auto_backup_loop(stop_event), daemon=True)
+        self._auto_backup_thread.start()
+        self.app.logger.info("Automatic backup interval applied: %s minute(s).", interval_min)
+        self.app.logger.info("Automatic backup scheduler enabled; pending server readiness.")
 
     def _wait_for_auto_backup_interval(self, stop_event: threading.Event, *, interval_seconds: float) -> bool:
         remaining = max(1.0, float(interval_seconds))
