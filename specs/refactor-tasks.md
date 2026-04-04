@@ -45,7 +45,7 @@ Each task below is intended to be self-contained. A fresh subagent should be abl
    - Validate with diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-6. [ ] Extract the remaining app-shell UI support helpers into a dedicated shell-support module
+6. [x] Extract the remaining app-shell UI support helpers into a dedicated shell-support module
    - Move the remaining non-trivial UI helper methods out of `ServerManagerApp` where doing so reduces shell size without obscuring behavior.
    - Candidate responsibilities include status/banner helpers, backup-status label syncing, map-mode syncing, Explorer/folder-open helpers, and the console-log filter helpers.
    - The resulting module can be a UI controller or support module, but it should leave `ServerManagerApp` acting mainly as the composition root and event-surface instead of a container for generic helper logic.

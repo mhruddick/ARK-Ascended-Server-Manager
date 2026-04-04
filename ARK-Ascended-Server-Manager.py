@@ -20,13 +20,12 @@ import tempfile
 import threading
 import time
 import zipfile
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
 if TYPE_CHECKING:
     from asa_manager.services.discord_notifications import DiscordNotificationCoordinator
-    from asa_manager.ui.controllers.protocols import BackgroundTaskApp, ConfigStateApp, DiscordLifecycleApp, IniEditorApp
+    from asa_manager.ui.controllers.protocols import BackgroundTaskApp, ConfigStateApp, DiscordLifecycleApp, IniEditorApp, ShellSupportApp
     from asa_manager.ui.window_support import HoverTooltip
 
 from asa_manager.bootstrap import (
@@ -71,6 +70,7 @@ from asa_manager.ui.controllers.background_tasks import BackgroundTaskController
 from asa_manager.ui.controllers.config_state import ConfigStateController, ConfigStateDeps
 from asa_manager.ui.controllers.discord_lifecycle import DiscordLifecycleController, DiscordLifecycleDeps
 from asa_manager.ui.controllers.ini_editor import IniEditorController, IniEditorDeps
+from asa_manager.ui.controllers.shell_support import ShellSupportController, ShellSupportDeps
 from asa_manager.ui.logging_support import LOG_FILE_NAME, build_logger
 from asa_manager.ui.tabs import (
     build_advanced_tab,
@@ -92,7 +92,7 @@ from asa_manager.ui.window_support import (
 )
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog
+from tkinter import messagebox, simpledialog
 from tkinter import font as tkfont
 from tkinter import ttk
 import uuid
@@ -296,6 +296,7 @@ class ServerManagerApp:
         var_auto_update_time: tk.StringVar
         var_update_on_startup: tk.BooleanVar
         var_hide_gameanalytics_console_logs: tk.BooleanVar
+        var_status: tk.StringVar
         var_cluster_enable: tk.BooleanVar
         var_cluster_id: tk.StringVar
         var_cluster_custom_path_enable: tk.BooleanVar
@@ -390,9 +391,6 @@ class ServerManagerApp:
         self._autosave_after_id: Optional[str] = None
         self._autosave_guard = False
 
-        # Console noise filter state (GUI only)
-        self._suppress_ga_console: bool = True
-
         # INI editor state
         self._ini_loaded_target: Optional[str] = None
         self._ini_doc: Optional[IniDocument] = None
@@ -413,6 +411,7 @@ class ServerManagerApp:
             config_state_app: ConfigStateApp = self
             discord_lifecycle_app: DiscordLifecycleApp = self
             ini_editor_app: IniEditorApp = self
+            shell_support_app: ShellSupportApp = self
         self._config_state = ConfigStateController(
             self,
             ConfigStateDeps(
@@ -451,6 +450,18 @@ class ServerManagerApp:
 
         self._init_vars()
         self._build_layout()
+        self._shell_support = ShellSupportController(
+            self,
+            ShellSupportDeps(
+                app_name=APP_NAME,
+                is_admin=is_admin,
+                log_file_name=LOG_FILE_NAME,
+                map_custom_sentinel=MAP_CUSTOM_SENTINEL,
+                open_folder=open_folder,
+                server_config_dir=server_config_dir,
+                server_config_path=server_config_path,
+            ),
+        )
         self._apply_text_theme()
         self.root.after(0, self._apply_text_theme)
         self._refresh_server_selector(self.active_server_id)
@@ -555,25 +566,10 @@ class ServerManagerApp:
     # Console filter (GUI only)
     # ---------------------------------------------------------------------
     def _sync_console_log_filter_state(self) -> None:
-        try:
-            self._suppress_ga_console = bool(self.var_hide_gameanalytics_console_logs.get())
-        except Exception:
-            self._suppress_ga_console = True
+        self._shell_support.sync_console_log_filter_state()
 
     def _drop_console_message(self, message: str) -> bool:
-        # Only affects GUI console (Tk handler). File log stays complete.
-        if not getattr(self, "_suppress_ga_console", False):
-            return False
-
-        s = (message or "").strip()
-        if not s:
-            return False
-
-        # Hide GameAnalytics spam (all severities)
-        if "GameAnalytics" in s:
-            return True
-
-        return False
+        return self._shell_support.drop_console_message(message)
 
     # ---------------------------------------------------------------------
     # Discord helpers
@@ -875,41 +871,19 @@ class ServerManagerApp:
     # UX
     # ---------------------------------------------------------------------
     def _set_status(self, text: str) -> None:
-        self.var_status.set(text)
+        self._shell_support.set_status(text)
 
     def _status_timestamp(self) -> str:
-        return datetime.now().strftime("%H:%M:%S")
+        return self._shell_support.status_timestamp()
 
     def _set_backup_status(self, backup_path: Optional[Path], label: str) -> None:
-        if backup_path:
-            self._set_status(f"{label}: {backup_path.name}")
-        else:
-            self._set_status(f"{label}: skipped (Saved folder missing)")
+        self._shell_support.set_backup_status(backup_path, label)
 
     def _sync_backup_label_texts(self) -> None:
-        backup_enabled = bool(self.var_backup_on_stop.get())
-        auto_update_text = "Auto Update & Restart"
-        if backup_enabled:
-            auto_update_text += " (Backup on Stop)"
-        update_restart_text = "Update / Restart (Safe)"
-        if backup_enabled:
-            update_restart_text += " + Backup"
-        try:
-            self.chk_auto_update_restart.configure(text=auto_update_text)
-        except Exception:
-            pass
-        try:
-            self.btn_update_restart.configure(text=update_restart_text)
-        except Exception:
-            pass
+        self._shell_support.sync_backup_label_texts()
 
     def _write_banner(self) -> None:
-        server_cfg_path = server_config_path(self.app_base, self.active_server_id)
-        self.logger.info(
-            f"{APP_NAME} started | Admin={is_admin()} | GlobalConfig={self.global_config_path} | ServerConfig={server_cfg_path}"
-        )
-        self.logger.info(f"Logs: {self.log_dir / LOG_FILE_NAME}")
-        self._set_status("Ready")
+        self._shell_support.write_banner()
 
     def _auto_start_on_launch(self) -> None:
         if not safe_bool(self.global_cfg.start_on_startup):
@@ -920,42 +894,28 @@ class ServerManagerApp:
         self.start_server()
 
     def _sync_map_mode(self) -> None:
-        choice = self.var_map_preset.get()
-        if choice == MAP_CUSTOM_SENTINEL:
-            self.ent_map_custom.configure(state="normal")
-        else:
-            self.var_map_custom.set(choice)
-            self.ent_map_custom.configure(state="disabled")
+        self._shell_support.sync_map_mode()
 
     # ---------------------------------------------------------------------
     # Browsers
     # ---------------------------------------------------------------------
     def _browse_steamcmd(self) -> None:
-        p = filedialog.askdirectory(title="Select SteamCMD directory")
-        if p:
-            self.var_steamcmd_dir.set(p)
+        self._shell_support.browse_steamcmd()
 
     def _browse_server_dir(self) -> None:
-        p = filedialog.askdirectory(title="Select ARK server install directory")
-        if p:
-            self.var_server_dir.set(p)
+        self._shell_support.browse_server_dir()
 
     def _browse_backup_dir(self) -> None:
-        p = filedialog.askdirectory(title="Select backup target directory")
-        if p:
-            self.var_backup_dir.set(p)
+        self._shell_support.browse_backup_dir()
 
     def _browse_cluster_dir(self) -> None:
-        p = filedialog.askdirectory(title="Select ClusterDirOverride directory")
-        if p:
-            self.var_cluster_dir_override.set(p)
+        self._shell_support.browse_cluster_dir()
 
     def open_server_config_dir(self) -> None:
-        d = server_config_dir(Path(self.cfg.server_dir))
-        open_folder(d)
+        self._shell_support.open_server_config_dir()
 
     def open_app_folder(self) -> None:
-        open_folder(self.app_base)
+        self._shell_support.open_app_folder()
 
     # ---------------------------------------------------------------------
     # First Install / Update Validate

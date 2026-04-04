@@ -12,6 +12,29 @@ from asa_manager.persistence.config_store import GlobalConfigStore, ServerConfig
 from asa_manager.services.ini_staging import IniDocument, IniStagePaths
 
 
+class ShellSupportApp(Protocol):
+    app_base: Path
+    active_server_id: str
+    cfg: AppConfig
+    logger: Logger
+    global_config_path: Path
+    log_dir: Path
+
+    var_hide_gameanalytics_console_logs: tk.BooleanVar
+    var_status: tk.StringVar
+    var_backup_on_stop: tk.BooleanVar
+    var_map_preset: tk.StringVar
+    var_map_custom: tk.StringVar
+    var_steamcmd_dir: tk.StringVar
+    var_server_dir: tk.StringVar
+    var_backup_dir: tk.StringVar
+    var_cluster_dir_override: tk.StringVar
+
+    btn_update_restart: ttk.Button
+    chk_auto_update_restart: ttk.Checkbutton
+    ent_map_custom: ttk.Entry
+
+
 class BackgroundTaskApp(Protocol):
     root: tk.Tk
     logger: Logger
@@ -157,4 +180,4 @@ class IniEditorApp(Protocol):
     def _set_status(self, status: str) -> None: ...
 
 
-__all__ = ["BackgroundTaskApp", "ConfigStateApp", "DiscordLifecycleApp", "IniEditorApp"]
+__all__ = ["BackgroundTaskApp", "ConfigStateApp", "DiscordLifecycleApp", "IniEditorApp", "ShellSupportApp"]
