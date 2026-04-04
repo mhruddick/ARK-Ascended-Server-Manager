@@ -767,6 +767,12 @@ class ServerManagerApp:
     def _is_server_running(self) -> bool:
         return self._runtime_state.is_running()
 
+    def _is_server_ready_for_players(self) -> bool:
+        return self._runtime_state.is_ready_for_players()
+
+    def _wait_for_server_ready_for_players(self, timeout: float) -> bool:
+        return self._runtime_state.wait_for_ready_for_players(timeout=timeout)
+
     def _refresh_buttons(self) -> None:
         busy = self._is_busy()
         running = self._is_server_running()
@@ -1044,6 +1050,12 @@ class ServerManagerApp:
 
     def _auto_update_loop(self) -> None:
         self._background_tasks.auto_update_loop()
+
+    def _sync_auto_backup_scheduler(self) -> None:
+        self._background_tasks.sync_auto_backup_scheduler()
+
+    def _auto_backup_loop(self) -> None:
+        self._background_tasks.auto_backup_loop()
 
     # ---------------------------------------------------------------------
     # INI Editor

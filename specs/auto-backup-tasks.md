@@ -32,7 +32,7 @@ Each task below is intended to be independently completable. A fresh subagent sh
    - Validate with editor diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-4. [ ] Implement interval-based automatic backup scheduling in the background task controller
+4. [x] Implement interval-based automatic backup scheduling in the background task controller
    - Extend `BackgroundTaskController` with dedicated automatic-backup scheduler state, including its own thread and stop event, parallel to the existing auto-update scheduler.
    - Implement a scheduler loop that waits for the runtime readiness signal before starting the first full interval countdown.
    - Ensure the loop only runs while the server is running, stops promptly when the process exits, and does not continue counting down after readiness is lost.

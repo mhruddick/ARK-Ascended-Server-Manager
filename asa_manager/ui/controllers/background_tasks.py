@@ -25,6 +25,8 @@ class BackgroundTaskController:
         self.deps = deps
         self._auto_update_thread: Optional[threading.Thread] = None
         self._auto_update_stop = threading.Event()
+        self._auto_backup_thread: Optional[threading.Thread] = None
+        self._auto_backup_stop = threading.Event()
 
     def ui(self, fn: Callable[[], None]) -> None:
         try:
@@ -78,6 +80,95 @@ class BackgroundTaskController:
         elif not enabled and self._auto_update_thread is not None:
             self._auto_update_stop.set()
             self.app.logger.info("Auto Update & Restart scheduler disabled.")
+
+    def sync_auto_backup_scheduler(self) -> None:
+        try:
+            self.app.cfg = self.deps.collect_vars_to_cfg()
+            self.deps.save_active_server_config(self.app.cfg)
+        except Exception:
+            return
+
+        enabled = bool(getattr(self.app.cfg, "auto_backup_enabled", False))
+        running = self.app._is_server_running()
+        if enabled and running:
+            if self._auto_backup_thread is not None and self._auto_backup_thread.is_alive():
+                self._auto_backup_stop.set()
+            stop_event = threading.Event()
+            self._auto_backup_stop = stop_event
+            self._auto_backup_thread = threading.Thread(target=lambda: self.auto_backup_loop(stop_event), daemon=True)
+            self._auto_backup_thread.start()
+            self.app.logger.info("Automatic backup scheduler enabled; pending server readiness.")
+        else:
+            had_thread = self._auto_backup_thread is not None
+            self._auto_backup_stop.set()
+            self._auto_backup_thread = None
+            if had_thread:
+                self.app.logger.info("Automatic backup scheduler disabled.")
+
+    def _wait_for_auto_backup_interval(self, stop_event: threading.Event, *, interval_seconds: float) -> bool:
+        remaining = max(1.0, float(interval_seconds))
+        while remaining > 0:
+            step = min(1.0, remaining)
+            if stop_event.wait(timeout=step):
+                return False
+            if not self.app._is_server_running():
+                self.app.logger.info("Automatic backup scheduler stopping: server is not running.")
+                return False
+            if not self.app._is_server_ready_for_players():
+                self.app.logger.info("Automatic backup scheduler stopping: server is no longer ready for players.")
+                return False
+            remaining -= step
+        return True
+
+    def auto_backup_loop(self, stop_event: Optional[threading.Event] = None) -> None:
+        active_stop_event = stop_event or self._auto_backup_stop
+        while not active_stop_event.is_set():
+            if not self.app._is_server_running():
+                self.app.logger.info("Automatic backup scheduler stopping: server is not running.")
+                return
+
+            if not self.app._is_server_ready_for_players():
+                self.app.logger.info("Automatic backup scheduler pending server readiness.")
+                while not active_stop_event.is_set():
+                    if not self.app._is_server_running():
+                        self.app.logger.info("Automatic backup scheduler stopping: server is not running.")
+                        return
+                    if self.app._wait_for_server_ready_for_players(timeout=1.0):
+                        self.app.logger.info("Automatic backup scheduler detected server readiness.")
+                        break
+                if active_stop_event.is_set():
+                    return
+
+            interval_min = int(getattr(self.app.cfg, "auto_backup_interval_min", 0) or 0)
+            if interval_min < 1:
+                self.app.logger.info("Automatic backup scheduler disabled: invalid interval.")
+                return
+
+            self.app.logger.info(
+                "Automatic backup countdown started after readiness: %s minute(s).",
+                interval_min,
+            )
+
+            if not self._wait_for_auto_backup_interval(active_stop_event, interval_seconds=interval_min * 60):
+                return
+
+            if active_stop_event.is_set():
+                return
+
+            if not self.app._is_server_running():
+                self.app.logger.info("Automatic backup skipped: server is not running.")
+                return
+
+            if not self.app._is_server_ready_for_players():
+                self.app.logger.info("Automatic backup skipped: server is not ready for players.")
+                return
+
+            if self.app._is_busy():
+                self.app.logger.info("Automatic backup skipped: app is busy.")
+                continue
+
+            self.app.logger.info("Automatic backup trigger reached -> Backup Now.")
+            self.ui(self.app.backup_now)
 
     def auto_update_loop(self) -> None:
         while not self._auto_update_stop.is_set():
