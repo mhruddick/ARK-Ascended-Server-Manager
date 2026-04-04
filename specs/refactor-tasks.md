@@ -37,7 +37,7 @@ Each task below is intended to be self-contained. A fresh subagent should be abl
    - Validate with diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-5. [ ] Move remaining runtime/bootstrap helpers out of the root script
+5. [x] Move remaining runtime/bootstrap helpers out of the root script
    - Extract the non-UI runtime/bootstrap helpers from `ARK-Ascended-Server-Manager.py` into package modules so the root file is closer to a composition root plus entrypoint.
    - This should include the lightweight CLI/bootstrap helpers such as `RuntimeCliOptions`, `parse_runtime_cli_options`, `resource_path`, storage-root resolution/default-path helpers, and certificate-install mode orchestration, grouped into modules that make dependency sense.
    - Keep Windows-specific behavior the same: admin detection/prompting, writable storage-root checks, and icon/resource resolution must still work for both script and packaged execution.

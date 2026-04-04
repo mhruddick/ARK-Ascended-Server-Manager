@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import ctypes
 import copy
 import json
 import logging
@@ -21,8 +20,6 @@ import tempfile
 import threading
 import time
 import zipfile
-from ctypes import wintypes
-from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
@@ -32,6 +29,18 @@ if TYPE_CHECKING:
     from asa_manager.ui.controllers.protocols import BackgroundTaskApp, ConfigStateApp, DiscordLifecycleApp, IniEditorApp
     from asa_manager.ui.window_support import HoverTooltip
 
+from asa_manager.bootstrap import (
+    APP_NAME,
+    RuntimeCliOptions,
+    default_server_dir,
+    default_steamcmd_dir,
+    is_admin,
+    parse_runtime_cli_options,
+    relaunch_as_admin,
+    resource_path,
+    resolve_data_root,
+    run_install_certs_mode,
+)
 from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
 from asa_manager.domain.paths import (
     BASELINE_DIR_NAME,
@@ -56,14 +65,13 @@ from asa_manager.services.ini_staging import (
     staging_paths,
     write_ini,
 )
-from asa_manager.services.dependency_installer import install_asa_certificates
 from asa_manager.services.profile_ports import ProfilePortService
 from asa_manager.services.server_runtime import ServerProcessState, ServerRuntimeService
 from asa_manager.ui.controllers.background_tasks import BackgroundTaskController, BackgroundTaskDeps
 from asa_manager.ui.controllers.config_state import ConfigStateController, ConfigStateDeps
 from asa_manager.ui.controllers.discord_lifecycle import DiscordLifecycleController, DiscordLifecycleDeps
 from asa_manager.ui.controllers.ini_editor import IniEditorController, IniEditorDeps
-from asa_manager.ui.logging_support import LOG_FILE_NAME, build_console_logger, build_logger
+from asa_manager.ui.logging_support import LOG_FILE_NAME, build_logger
 from asa_manager.ui.tabs import (
     build_advanced_tab,
     build_console_panel,
@@ -100,17 +108,11 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # GLOBALS
 # =============================================================================
 
-APP_NAME = "ARK: Survival Ascended Server Manager"
 APP_USERMODEL_ID = "Fahrice.AsaServerManager"
 
 ARK_ASA_APP_ID = 2430930  # ASA Dedicated Server AppID
 
 STEAMCMD_ZIP_URL = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip"
-VC_REDIST_X64_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
-DXWEBSETUP_URL = "https://download.microsoft.com/download/1/7/1/1718CCC4-6315-4D8E-9543-8E28A4E18C4C/dxwebsetup.exe"
-
-AMAZON_ROOT_CA1_URL = "https://www.amazontrust.com/repository/AmazonRootCA1.cer"
-AMAZON_R2M02_URL = "https://crt.r2m02.amazontrust.com/r2m02.cer"
 
 DEFAULT_MAP = "TheIsland_WP"
 DEFAULT_SERVER_NAME = "default"
@@ -138,11 +140,6 @@ MAP_PRESETS = [
 ]
 MAP_CUSTOM_SENTINEL = "Custom..."
 
-# Folders adjacent to the EXE/script location
-STEAMCMD_DIR_NAME = "SteamCMD"
-SERVER_DIR_NAME = "Server"
-DATA_DIR_NAME = "Data"
-
 # Data files/folders
 LOG_DIR_NAME = "logs"
 BACKUP_DIR_NAME = "backups"
@@ -155,90 +152,9 @@ DISCORD_STATE_FILE_NAME = "discord_state.json"
 AUTO_RESTART_EXIT_CODES = {3}
 AUTO_RESTART_DELAY_SEC = 5.0
 
-DIRECTX_LEGACY_DLLS = [
-    "d3dx9_43.dll",
-    "d3dx10_43.dll",
-    "d3dx11_43.dll",
-    "d3dcompiler_43.dll",
-    "xinput1_3.dll",
-]
-
-# =============================================================================
-# PATH / ICON HELPERS
-# =============================================================================
-
-
-@dataclass(frozen=True)
-class RuntimeCliOptions:
-    no_admin_prompt: bool = False
-    install_certs: bool = False
-
-
-def parse_runtime_cli_options(argv: List[str]) -> RuntimeCliOptions:
-    """
-    Parses lightweight runtime flags before GUI/bootstrap starts.
-
-    Supported flags:
-      --no-admin-prompt
-      -no-admin
-      --install-certs
-    """
-    no_admin_prompt = False
-    install_certs = False
-    unknown_flags: List[str] = []
-
-    for raw in argv:
-        arg = (raw or "").strip().lower()
-        if arg in {"--no-admin-prompt", "-no-admin"}:
-            no_admin_prompt = True
-            continue
-        if arg == "--install-certs":
-            install_certs = True
-            continue
-        if arg.startswith("-"):
-            unknown_flags.append(raw)
-
-    if unknown_flags:
-        logging.getLogger(APP_NAME).warning(
-            "Ignoring unknown CLI flags: %s",
-            ", ".join(unknown_flags),
-        )
-
-    return RuntimeCliOptions(
-        no_admin_prompt=no_admin_prompt,
-        install_certs=install_certs,
-    )
-
-def resource_path(relative: str) -> str:
-    base = getattr(sys, "_MEIPASS", None)  # type: ignore[name-defined]
-    if base:
-        return str(Path(base) / relative)
-    return str(Path(__file__).resolve().parent / relative)
-
 # =============================================================================
 # LOW-LEVEL UTILITIES
 # =============================================================================
-
-def is_admin() -> bool:
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:
-        return False
-
-
-def relaunch_as_admin() -> bool:
-    if os.name != "nt":
-        return False
-    if is_admin():
-        return True
-    try:
-        exe = sys.executable  # type: ignore[name-defined]
-        params = " ".join([f'"{a}"' for a in sys.argv[1:]])  # type: ignore[name-defined]
-        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, None, 1)
-        return int(rc) > 32
-    except Exception:
-        return False
-
 
 def ensure_dir(p: Path) -> None:
     p.mkdir(parents=True, exist_ok=True)
@@ -315,64 +231,6 @@ def open_in_explorer(path: Path, select_file: bool = True) -> None:
             return
     except Exception:
         pass
-
-
-def _is_writable_dir(p: Path) -> bool:
-    try:
-        ensure_dir(p)
-        t = p / f".write_test_{os.getpid()}_{int(time.time())}"
-        t.write_text("ok", encoding="utf-8")
-        t.unlink()
-        return True
-    except Exception:
-        return False
-
-
-def _app_base_dir() -> Path:
-    '''
-      Gets the base directory for storage (EXE/script location) and ensures it's writable.
-    '''
-    try:
-        if getattr(sys, "frozen", False):  # type: ignore[name-defined]
-            return Path(sys.executable).resolve().parent  # type: ignore[name-defined]
-        return Path(__file__).resolve().parent
-    except Exception:
-        return Path.cwd()
-
-
-def default_steamcmd_dir() -> str:
-    return str(_app_base_dir() / STEAMCMD_DIR_NAME)
-
-
-def default_server_dir() -> str:
-    return str(_app_base_dir() / SERVER_DIR_NAME)
-
-
-def default_data_dir() -> Path:
-    return _app_base_dir() / DATA_DIR_NAME
-
-
-def resolve_data_root() -> Path:
-    storage = default_data_dir()
-    if _is_writable_dir(storage):
-        return storage
-    raise PermissionError(
-        f"Storage at {storage} is not writable. Choose a writable folder for the EXE or script location."
-    )
-
-# =============================================================================
-def run_install_certs_mode() -> int:
-    logger = build_console_logger()
-    logger.info("Running certificate installation mode.")
-    if not is_admin():
-        logger.info("Administrator rights not detected. Certificates will be imported into CurrentUser stores.")
-    try:
-        install_asa_certificates(logger, elevated=is_admin())
-    except Exception as e:
-        logger.error(f"Certificate installation failed: {e}")
-        return 1
-    logger.info("Certificate installation completed.")
-    return 0
 
 # =============================================================================
 # APP
