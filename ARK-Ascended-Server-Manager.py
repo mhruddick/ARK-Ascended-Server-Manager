@@ -56,6 +56,7 @@ from asa_manager.services.ini_staging import (
 )
 from asa_manager.services.dependency_installer import install_asa_certificates
 from asa_manager.services.server_runtime import ServerProcessState, ServerRuntimeService
+from asa_manager.ui.controllers import ConfigStateController, ConfigStateDeps
 from asa_manager.ui.logging_support import LOG_FILE_NAME, build_console_logger, build_logger
 from asa_manager.ui.tabs import (
     build_advanced_tab,
@@ -445,6 +446,25 @@ class ServerManagerApp:
         self._ini_paths_current: Optional[IniStagePaths] = None
 
         self._server_id_order: List[str] = []
+        self._config_state = ConfigStateController(
+            self,
+            ConfigStateDeps(
+                autosave_debounce_ms=AUTOSAVE_DEBOUNCE_MS,
+                default_map=DEFAULT_MAP,
+                default_max_players=DEFAULT_MAX_PLAYERS,
+                default_port=DEFAULT_PORT,
+                default_query_port=DEFAULT_QUERY_PORT,
+                default_rcon_host=DEFAULT_RCON_HOST,
+                default_rcon_port=DEFAULT_RCON_PORT,
+                default_schedule_time=DEFAULT_SCHEDULE_TIME,
+                default_server_name=DEFAULT_SERVER_NAME,
+                map_custom_sentinel=MAP_CUSTOM_SENTINEL,
+                map_presets=frozenset(MAP_PRESETS),
+                default_server_dir=default_server_dir,
+                default_steamcmd_dir=default_steamcmd_dir,
+                safe_int=safe_int,
+            ),
+        )
 
         self._init_vars()
         self._build_layout()
@@ -491,65 +511,17 @@ class ServerManagerApp:
     # Profile / config init
     # ---------------------------------------------------------------------
     def _initialize_profiles(self) -> None:
-        if not self.global_cfg.servers:
-            self._create_default_server_profile()
-            return
-
-        self._select_active_server_from_global()
+        self._config_state.initialize_profiles()
 
 
     def _create_default_server_profile(self) -> None:
-        server_id = str(uuid.uuid4())
-        cfg = AppConfig()
-        server_ref = ServerRef(id=server_id, display_name="Server 1", server_dir=cfg.server_dir)
-        self.global_cfg.servers.append(server_ref)
-        self.global_cfg.last_selected_server_id = server_id
-        self._global_migrated = True
-
-        self.server_store = ServerConfigStore(server_config_path(self.app_base, server_id), server_lock_path(self.app_base, server_id))
-        try:
-            self.server_store.save_new(cfg)
-            self._server_migrated = True
-        except FileExistsError:
-            pass
-        self.cfg = cfg
-        self.active_server_id = server_id
+        self._config_state.create_default_server_profile()
 
     def _select_active_server_from_global(self) -> None:
-        server_ids = [ref.id for ref in self.global_cfg.servers]
-        if not server_ids:
-            self._create_default_server_profile()
-            return
-
-        selected = self.global_cfg.last_selected_server_id
-        if selected not in server_ids:
-            selected = server_ids[0]
-            self.global_cfg.last_selected_server_id = selected
-            self._global_migrated = True
-
-        self.active_server_id = selected
-        self._load_active_server_config(selected)
+        self._config_state.select_active_server_from_global()
 
     def _load_active_server_config(self, server_id: str) -> None:
-        ref = self._server_ref_by_id(server_id)
-        if not ref:
-            self._create_default_server_profile()
-            return
-
-        store = ServerConfigStore(server_config_path(self.app_base, server_id), server_lock_path(self.app_base, server_id))
-        res = store.load()
-        cfg = res.cfg
-        self._server_migrated = res.migrated
-        self._server_warnings = res.warnings
-
-        if ref.server_dir:
-            cfg.server_dir = ref.server_dir
-        elif cfg.server_dir:
-            ref.server_dir = cfg.server_dir
-            self._global_migrated = True
-
-        self.server_store = store
-        self.cfg = cfg
+        self._config_state.load_active_server_config(server_id)
 
     def _server_ref_by_id(self, server_id: str) -> Optional[ServerRef]:
         for ref in self.global_cfg.servers:
@@ -685,190 +657,31 @@ class ServerManagerApp:
         )
 
     def _save_active_server_config(self, cfg: AppConfig) -> None:
-        if not self.server_store:
-            raise RuntimeError("Server config store not initialized.")
-
-        ref = self._server_ref_by_id(self.active_server_id)
-        if not ref:
-            raise RuntimeError("Active server profile is missing.")
-
-        if self._server_dir_in_use(cfg.server_dir, exclude_id=self.active_server_id):
-            # Reusing the same install directory across profiles is allowed.
-            # Ensure ports are unique per profile.
-            pass
-
-        self.server_store.save(cfg)
-        if ref and ref.server_dir != cfg.server_dir:
-            ref.server_dir = cfg.server_dir
-            self.global_store.save(self.global_cfg)
+        self._config_state.save_active_server_config(cfg)
 
     def _save_global_config(self, cfg: Optional[GlobalConfig] = None) -> None:
-        self.global_cfg = cfg or self.global_cfg
-        self.global_store.save(self.global_cfg)
+        self._config_state.save_global_config(cfg)
 
     # ---------------------------------------------------------------------
     # Profile actions
     # ---------------------------------------------------------------------
     def _refresh_server_selector(self, selected_id: Optional[str] = None) -> None:
-        refs = self.global_cfg.servers
-        self._server_id_order = [ref.id for ref in refs]
-        labels = [ref.display_name or ref.id for ref in refs]
-        try:
-            self.cmb_server_profile.configure(values=labels)
-        except Exception:
-            pass
-
-        if not refs:
-            self.var_server_profile.set("")
-            return
-
-        target_id = selected_id or self.active_server_id or refs[0].id
-        if target_id not in self._server_id_order:
-            target_id = refs[0].id
-
-        idx = self._server_id_order.index(target_id)
-        try:
-            self.cmb_server_profile.current(idx)
-        except Exception:
-            self.var_server_profile.set(labels[idx])
+        self._config_state.refresh_server_selector(selected_id)
 
     def _on_server_profile_selected(self) -> None:
-        try:
-            idx = self.cmb_server_profile.current()
-        except Exception:
-            return
-        if idx < 0 or idx >= len(getattr(self, "_server_id_order", [])):
-            return
-        server_id = self._server_id_order[idx]
-        self._switch_server_profile(server_id)
+        self._config_state.on_server_profile_selected()
 
     def _switch_server_profile(self, server_id: str) -> None:
-        if server_id == self.active_server_id:
-            return
-        if self._is_server_running():
-            messagebox.showwarning("Server running", "Stop the server before switching profiles.")
-            self._refresh_server_selector(self.active_server_id)
-            return
-
-        try:
-            self.cfg = self._collect_vars_to_cfg()
-            self._save_active_server_config(self.cfg)
-            self.global_cfg = self._collect_vars_to_global_cfg()
-            self._save_global_config(self.global_cfg)
-        except Exception as e:
-            messagebox.showerror("Switch profile", str(e))
-            self._refresh_server_selector(self.active_server_id)
-            return
-
-        self.active_server_id = server_id
-        self.global_cfg.last_selected_server_id = server_id
-        self._save_global_config(self.global_cfg)
-
-        self._load_active_server_config(server_id)
-        self._autosave_guard = True
-        self._apply_cfg_to_vars(self.cfg)
-        self._autosave_guard = False
-        self._sync_map_mode()
-        self._reset_ini_state()
+        self._config_state.switch_server_profile(server_id)
 
     def _add_server_profile(self) -> None:
-        display_name = simpledialog.askstring("New Server Profile", "Display name:", initialvalue="New Server")
-        if not display_name:
-            return
-
-        new_dir = filedialog.askdirectory(
-            title="Select ARK server install directory for this NEW profile",
-            mustexist=False,
-        )
-        if not new_dir:
-            return
-
-        new_dir = str(Path(new_dir).resolve())
-
-        if self._server_dir_in_use(new_dir):
-            ok = messagebox.askyesno(
-                "New Server Profile",
-                "This server install directory is already used by another profile.\n"
-                "Use the same install directory anyway?\n\n"
-                "Note: Make sure each profile uses unique ports.",
-            )
-            if not ok:
-                return
-
-
-        try:
-            cfg = self._collect_vars_to_cfg()
-        except Exception:
-            cfg = AppConfig()
-
-        cfg.server_dir = new_dir
-        cfg.server_name = display_name.strip() or cfg.server_name or DEFAULT_SERVER_NAME
-
-        try:
-            self.auto_assign_ports(cfg, stride=10, max_tries=300)
-        except Exception as e:
-            messagebox.showerror("New Server Profile", f"Port auto-detection failed: {e}")
-            return
-
-        server_id = str(uuid.uuid4())
-        new_store = ServerConfigStore(server_config_path(self.app_base, server_id), server_lock_path(self.app_base, server_id))
-        try:
-            new_store.save_new(cfg)
-        except FileExistsError:
-            messagebox.showerror("New Server Profile", "Refusing to overwrite an existing server config.")
-            return
-
-        self.global_cfg.servers.append(ServerRef(id=server_id, display_name=display_name.strip(), server_dir=cfg.server_dir))
-        self.global_cfg.last_selected_server_id = server_id
-        self._save_global_config(self.global_cfg)
-
-        self.active_server_id = server_id
-        self.server_store = new_store
-        self.cfg = cfg
-        self._refresh_server_selector(server_id)
-        self._autosave_guard = True
-        self._apply_cfg_to_vars(self.cfg)
-        self._autosave_guard = False
-        self._reset_ini_state()
+        self._config_state.add_server_profile()
 
     def _rename_server_profile(self) -> None:
-        ref = self._server_ref_by_id(self.active_server_id)
-        if not ref:
-            return
-        new_name = simpledialog.askstring("Rename Server Profile", "Display name:", initialvalue=ref.display_name)
-        if not new_name:
-            return
-        ref.display_name = new_name.strip()
-        self._save_global_config(self.global_cfg)
-        self._refresh_server_selector(self.active_server_id)
+        self._config_state.rename_server_profile()
 
     def _remove_server_profile(self) -> None:
-        if self._is_server_running():
-            messagebox.showwarning("Remove Profile", "Stop the server before removing a profile.")
-            return
-        if len(self.global_cfg.servers) <= 1:
-            messagebox.showwarning("Remove Profile", "At least one server profile must exist.")
-            return
-        ref = self._server_ref_by_id(self.active_server_id)
-        if not ref:
-            return
-        if not messagebox.askyesno(
-            "Remove Profile",
-            f"Remove profile '{ref.display_name}'?\nFiles on disk will be kept.",
-        ):
-            return
-
-        self.global_cfg.servers = [r for r in self.global_cfg.servers if r.id != ref.id]
-        self.active_server_id = self.global_cfg.servers[0].id
-        self.global_cfg.last_selected_server_id = self.active_server_id
-        self._save_global_config(self.global_cfg)
-
-        self._load_active_server_config(self.active_server_id)
-        self._refresh_server_selector(self.active_server_id)
-        self._autosave_guard = True
-        self._apply_cfg_to_vars(self.cfg)
-        self._autosave_guard = False
-        self._reset_ini_state()
+        self._config_state.remove_server_profile()
 
     def _reset_ini_state(self) -> None:
         self._ini_loaded_target = None
@@ -1156,302 +969,37 @@ class ServerManagerApp:
     # Config mapping
     # ---------------------------------------------------------------------
     def _mods_text_set(self, csv: str) -> None:
-        self.txt_mods.delete("1.0", "end")
-        self.txt_mods.insert("end", (csv or "").strip())
+        self._config_state.mods_text_set(csv)
 
     def _mods_text_get(self) -> str:
-        raw = self.txt_mods.get("1.0", "end").strip()
-        if not raw:
-            return ""
-        items: List[str] = []
-        for line in raw.replace("\r", "\n").split("\n"):
-            for tok in line.split(","):
-                t = tok.strip()
-                if t:
-                    items.append(t)
-        return ",".join(items)
+        return self._config_state.mods_text_get()
 
     def _apply_global_cfg_to_vars(self, cfg: GlobalConfig) -> None:
-        self.var_steamcmd_dir.set(cfg.steamcmd_dir)
-        self.var_auto_start_on_launch.set(cfg.start_on_startup)
+        self._config_state.apply_global_cfg_to_vars(cfg)
 
     def _apply_cfg_to_vars(self, cfg: AppConfig) -> None:
-        self.var_server_dir.set(cfg.server_dir)
-
-        if cfg.map_name in MAP_PRESETS:
-            self.var_map_preset.set(cfg.map_name)
-            self.var_map_custom.set(cfg.map_name)
-        else:
-            self.var_map_preset.set(MAP_CUSTOM_SENTINEL)
-            self.var_map_custom.set(cfg.map_name)
-
-        self.var_server_name.set(cfg.server_name)
-        self.var_port.set(str(cfg.port))
-        self.var_query_port.set(str(cfg.query_port))
-        self.var_max_players.set(str(cfg.max_players))
-
-        self.var_server_platform_crossplay.set(cfg.server_platform.strip() == "PC+XSX+WINGDK")
-
-        self.var_join_password.set(cfg.join_password)
-        self.var_admin_password.set(cfg.admin_password)
-
-        self.var_enable_battleye.set(cfg.enable_battleye)
-        self.var_automanaged_mods.set(cfg.automanaged_mods)
-        self.var_validate_on_update.set(cfg.validate_on_update)
-
-        self._mods_text_set(cfg.mods)
-
-        self.var_enable_rcon.set(cfg.enable_rcon)
-        self.var_rcon_host.set(cfg.rcon_host)
-        self.var_rcon_port.set(str(cfg.rcon_port))
-
-        self.var_discord_enable.set(cfg.discord_enable)
-        self.var_discord_webhook_url.set(cfg.discord_webhook_url)
-        poll_min = max(1, int(int(cfg.discord_poll_interval_sec) / 60)) if cfg.discord_poll_interval_sec else 5
-        self.var_discord_poll_interval_min.set(str(poll_min))
-        self.var_discord_notify_start.set(cfg.discord_notify_start)
-        self.var_discord_notify_stop.set(cfg.discord_notify_stop)
-        self.var_discord_notify_join.set(cfg.discord_notify_join)
-        self.var_discord_notify_leave.set(cfg.discord_notify_leave)
-        self.var_discord_notify_crash.set(cfg.discord_notify_crash)
-        self.var_discord_include_player_id.set(cfg.discord_include_player_id)
-        self.var_discord_mention_mode.set(cfg.discord_mention_mode or "name")
-        self.var_discord_mention_map_json.set(cfg.discord_mention_map_json)
-
-        self.var_backup_on_stop.set(cfg.backup_on_stop)
-        backup_dir = (cfg.backup_dir or "").strip()
-        default_backup_dir = str(self.app_base / BACKUP_DIR_NAME)
-        if backup_dir and os.path.normcase(os.path.normpath(backup_dir)) == os.path.normcase(os.path.normpath(default_backup_dir)):
-            backup_dir = ""
-        self.var_backup_dir.set(backup_dir)
-        self.var_backup_retention.set(str(cfg.backup_retention))
-
-        self.var_auto_update_restart.set(cfg.auto_update_restart)
-        self.var_auto_update_time.set(cfg.auto_update_time or DEFAULT_SCHEDULE_TIME)
-        self.var_update_on_startup.set(cfg.update_on_startup)
-
-        self.var_hide_gameanalytics_console_logs.set(bool(cfg.hide_gameanalytics_console_logs))
-        self._sync_console_log_filter_state()
-
-        self.var_cluster_enable.set(cfg.cluster_enable)
-        self.var_cluster_id.set(cfg.cluster_id)
-        self.var_cluster_custom_path_enable.set(cfg.cluster_custom_path_enable)
-        self.var_cluster_dir_override.set(cfg.cluster_dir_override)
-        self.var_no_transfer_from_filtering.set(cfg.no_transfer_from_filtering)
-        self.var_alt_save_directory_name.set(cfg.alt_save_directory_name)
-
-        self.var_dino_mode.set(cfg.dino_mode)
-
-        self.var_log_servergamelog.set(cfg.log_servergamelog)
-        self.var_log_servergamelogincludetribelogs.set(cfg.log_servergamelogincludetribelogs)
-        self.var_log_serverrconoutputtribelogs.set(cfg.log_serverrconoutputtribelogs)
-
-        self.var_m_disablecustomcosmetics.set(cfg.mech_disablecustomcosmetics)
-        self.var_m_autodestroystructures.set(cfg.mech_autodestroystructures)
-        self.var_m_forcerespawndinos.set(cfg.mech_forcerespawndinos)
-        self.var_m_nowildbabies.set(cfg.mech_nowildbabies)
-        self.var_m_forceallowcaveflyers.set(cfg.mech_forceallowcaveflyers)
-        self.var_m_disabledinonetrangescaling.set(cfg.mech_disabledinonetrangescaling)
-        self.var_m_unstasisdinoobstructioncheck.set(cfg.mech_unstasisdinoobstructioncheck)
-        self.var_m_alwaystickdedicatedskeletalmeshes.set(cfg.mech_alwaystickdedicatedskeletalmeshes)
-        self.var_m_disablecharactertracker.set(cfg.mech_disablecharactertracker)
-        self.var_m_useservernetspeedcheck.set(cfg.mech_useservernetspeedcheck)
-        self.var_m_stasiskeepcontrollers.set(cfg.mech_stasiskeepcontrollers)
-        self.var_m_ignoredupeditems.set(cfg.mech_ignoredupeditems)
-
-        self.var_custom_start_args.set(cfg.custom_start_args)
-
-        self._rcon_refresh_saved(cfg)
+        self._config_state.apply_cfg_to_vars(cfg)
 
     def _collect_vars_to_cfg(self) -> AppConfig:
-        cfg = copy.deepcopy(self.cfg) if isinstance(self.cfg, AppConfig) else AppConfig()
-        cfg.schema_version = AppConfig().schema_version
-        cfg.server_dir = self.var_server_dir.get().strip() or default_server_dir()
-
-        cfg.map_name = self.var_map_custom.get().strip() or DEFAULT_MAP
-        cfg.server_name = self.var_server_name.get().strip() or DEFAULT_SERVER_NAME
-
-        cfg.port = safe_int(self.var_port.get(), DEFAULT_PORT) or DEFAULT_PORT
-        cfg.query_port = safe_int(self.var_query_port.get(), DEFAULT_QUERY_PORT) or DEFAULT_QUERY_PORT
-        cfg.max_players = safe_int(self.var_max_players.get(), DEFAULT_MAX_PLAYERS) or DEFAULT_MAX_PLAYERS
-
-        cfg.server_platform = "PC+XSX+WINGDK" if bool(self.var_server_platform_crossplay.get()) else ""
-
-        # RCON FIX NOTE: keep mapping strict - JoinPassword != AdminPassword
-        cfg.join_password = (self.var_join_password.get() or "").strip()
-        cfg.admin_password = (self.var_admin_password.get() or "").strip()
-
-        cfg.enable_battleye = bool(self.var_enable_battleye.get())
-        cfg.automanaged_mods = bool(self.var_automanaged_mods.get())
-        cfg.validate_on_update = bool(self.var_validate_on_update.get())
-
-        cfg.mods = self._mods_text_get()
-
-        cfg.enable_rcon = bool(self.var_enable_rcon.get())
-        cfg.rcon_host = self.var_rcon_host.get().strip() or DEFAULT_RCON_HOST
-        cfg.rcon_port = safe_int(self.var_rcon_port.get(), DEFAULT_RCON_PORT) or DEFAULT_RCON_PORT
-
-        cfg.discord_enable = bool(self.var_discord_enable.get())
-        cfg.discord_webhook_url = self.var_discord_webhook_url.get().strip()
-        poll_min = safe_int(self.var_discord_poll_interval_min.get(), 5) or 5
-        cfg.discord_poll_interval_sec = max(60, int(poll_min) * 60)
-        cfg.discord_notify_start = bool(self.var_discord_notify_start.get())
-        cfg.discord_notify_stop = bool(self.var_discord_notify_stop.get())
-        cfg.discord_notify_join = bool(self.var_discord_notify_join.get())
-        cfg.discord_notify_leave = bool(self.var_discord_notify_leave.get())
-        cfg.discord_notify_crash = bool(self.var_discord_notify_crash.get())
-        cfg.discord_include_player_id = bool(self.var_discord_include_player_id.get())
-        cfg.discord_mention_mode = (self.var_discord_mention_mode.get() or "name").strip().lower()
-        cfg.discord_mention_map_json = self.var_discord_mention_map_json.get().strip()
-        if cfg.discord_mention_mode not in ("name", "mapping", "none"):
-            cfg.discord_mention_mode = "name"
-
-        cfg.backup_on_stop = bool(self.var_backup_on_stop.get())
-        cfg.backup_dir = self.var_backup_dir.get().strip()
-        cfg.backup_retention = safe_int(self.var_backup_retention.get(), 20) or 20
-        cfg.backup_include_configs = True
-
-        cfg.auto_update_restart = bool(self.var_auto_update_restart.get())
-        cfg.auto_update_time = normalize_time_hhmm(self.var_auto_update_time.get(), DEFAULT_SCHEDULE_TIME)
-        cfg.update_on_startup = bool(self.var_update_on_startup.get())
-
-        cfg.hide_gameanalytics_console_logs = bool(self.var_hide_gameanalytics_console_logs.get())
-
-        cfg.cluster_enable = bool(self.var_cluster_enable.get())
-        cfg.cluster_id = self.var_cluster_id.get().strip()
-        cfg.cluster_custom_path_enable = bool(self.var_cluster_custom_path_enable.get())
-        cfg.cluster_dir_override = self.var_cluster_dir_override.get().strip()
-        cfg.no_transfer_from_filtering = bool(self.var_no_transfer_from_filtering.get())
-        cfg.alt_save_directory_name = self.var_alt_save_directory_name.get().strip()
-
-        cfg.dino_mode = self.var_dino_mode.get().strip()
-
-        cfg.log_servergamelog = bool(self.var_log_servergamelog.get())
-        cfg.log_servergamelogincludetribelogs = bool(self.var_log_servergamelogincludetribelogs.get())
-        cfg.log_serverrconoutputtribelogs = bool(self.var_log_serverrconoutputtribelogs.get())
-
-        cfg.mech_disablecustomcosmetics = bool(self.var_m_disablecustomcosmetics.get())
-        cfg.mech_autodestroystructures = bool(self.var_m_autodestroystructures.get())
-        cfg.mech_forcerespawndinos = bool(self.var_m_forcerespawndinos.get())
-        cfg.mech_nowildbabies = bool(self.var_m_nowildbabies.get())
-        cfg.mech_forceallowcaveflyers = bool(self.var_m_forceallowcaveflyers.get())
-        cfg.mech_disabledinonetrangescaling = bool(self.var_m_disabledinonetrangescaling.get())
-        cfg.mech_unstasisdinoobstructioncheck = bool(self.var_m_unstasisdinoobstructioncheck.get())
-        cfg.mech_alwaystickdedicatedskeletalmeshes = bool(self.var_m_alwaystickdedicatedskeletalmeshes.get())
-        cfg.mech_disablecharactertracker = bool(self.var_m_disablecharactertracker.get())
-        cfg.mech_useservernetspeedcheck = bool(self.var_m_useservernetspeedcheck.get())
-        cfg.mech_stasiskeepcontrollers = bool(self.var_m_stasiskeepcontrollers.get())
-        cfg.mech_ignoredupeditems = bool(self.var_m_ignoredupeditems.get())
-
-        cfg.custom_start_args = self.var_custom_start_args.get().strip()
-
-        if not isinstance(cfg.rcon_saved_commands, list) or not cfg.rcon_saved_commands:
-            cfg.rcon_saved_commands = ["SaveWorld", "DoExit", "ListPlayers", "DestroyWildDinos"]
-
-        self._validate_cfg(cfg)
-        return cfg
+        return self._config_state.collect_vars_to_cfg()
 
     def _collect_vars_to_global_cfg(self) -> GlobalConfig:
-        cfg = copy.deepcopy(self.global_cfg) if isinstance(self.global_cfg, GlobalConfig) else GlobalConfig()
-        cfg.schema_version = GlobalConfig().schema_version
-        cfg.steamcmd_dir = self.var_steamcmd_dir.get().strip() or default_steamcmd_dir()
-        cfg.start_on_startup = bool(self.var_auto_start_on_launch.get())
-        self._validate_global_cfg(cfg)
-        return cfg
+        return self._config_state.collect_vars_to_global_cfg()
 
     def _validate_cfg(self, cfg: AppConfig) -> None:
-        if not cfg.server_dir.strip():
-            raise ValueError("Server directory is required.")
-        if not cfg.map_name.strip():
-            raise ValueError("Map name is required.")
-
-        for name, p in [("Port", cfg.port), ("QueryPort", cfg.query_port), ("RCONPort", cfg.rcon_port)]:
-            if not (1 <= int(p) <= 65535):
-                raise ValueError(f"{name} out of range (1..65535).")
-
-        if not (1 <= int(cfg.max_players) <= 255):
-            raise ValueError("MaxPlayers out of range (1..255).")
-
-        if cfg.auto_update_restart and parse_time_hhmm(cfg.auto_update_time) is None:
-            raise ValueError("Auto update time must be in HH:MM (24h) format.")
+        self._config_state.validate_cfg(cfg)
 
     def _validate_global_cfg(self, cfg: GlobalConfig) -> None:
-        if not cfg.steamcmd_dir.strip():
-            raise ValueError("SteamCMD directory is required.")
+        self._config_state.validate_global_cfg(cfg)
 
     def _hook_autosave(self) -> None:
-        def on_change(*_: Any) -> None:
-            if self._autosave_guard:
-                return
-            self._schedule_autosave()
-
-        vars_to_watch = [
-            self.var_steamcmd_dir, self.var_auto_start_on_launch, self.var_server_dir,
-            self.var_map_preset, self.var_map_custom, self.var_server_name,
-            self.var_port, self.var_query_port, self.var_max_players,
-            self.var_server_platform_crossplay,
-            self.var_join_password, self.var_admin_password,
-            self.var_enable_battleye, self.var_automanaged_mods, self.var_validate_on_update,
-            self.var_enable_rcon, self.var_rcon_host, self.var_rcon_port,
-            self.var_discord_enable, self.var_discord_webhook_url, self.var_discord_poll_interval_min,
-            self.var_discord_notify_start, self.var_discord_notify_stop, self.var_discord_notify_join,
-            self.var_discord_notify_leave, self.var_discord_notify_crash, self.var_discord_include_player_id,
-            self.var_discord_mention_mode, self.var_discord_mention_map_json,
-            self.var_backup_on_stop, self.var_backup_dir, self.var_backup_retention,
-            self.var_auto_update_restart, self.var_auto_update_time, self.var_update_on_startup,
-            self.var_hide_gameanalytics_console_logs,
-            self.var_cluster_enable, self.var_cluster_id, self.var_cluster_custom_path_enable, self.var_cluster_dir_override,
-            self.var_no_transfer_from_filtering, self.var_alt_save_directory_name,
-            self.var_dino_mode,
-            self.var_log_servergamelog, self.var_log_servergamelogincludetribelogs, self.var_log_serverrconoutputtribelogs,
-            self.var_m_disablecustomcosmetics, self.var_m_autodestroystructures, self.var_m_forcerespawndinos,
-            self.var_m_nowildbabies, self.var_m_forceallowcaveflyers, self.var_m_disabledinonetrangescaling,
-            self.var_m_unstasisdinoobstructioncheck, self.var_m_alwaystickdedicatedskeletalmeshes,
-            self.var_m_disablecharactertracker, self.var_m_useservernetspeedcheck, self.var_m_stasiskeepcontrollers,
-            self.var_m_ignoredupeditems,
-            self.var_custom_start_args,
-        ]
-        for v in vars_to_watch:
-            try:
-                v.trace_add("write", on_change)
-            except Exception:
-                pass
-
-        self.txt_mods.bind("<KeyRelease>", lambda e: (None if self._autosave_guard else self._schedule_autosave()))
-
-        try:
-            self.var_hide_gameanalytics_console_logs.trace_add("write", lambda *_: self._sync_console_log_filter_state())
-        except Exception:
-            pass
-        try:
-            self.var_backup_on_stop.trace_add("write", lambda *_: self._sync_backup_label_texts())
-        except Exception:
-            pass
+        self._config_state.hook_autosave()
 
     def _schedule_autosave(self) -> None:
-        if self._autosave_after_id:
-            try:
-                self.root.after_cancel(self._autosave_after_id)
-            except Exception:
-                pass
-        self._autosave_after_id = self.root.after(AUTOSAVE_DEBOUNCE_MS, self._autosave)
+        self._config_state.schedule_autosave()
 
     def _autosave(self) -> None:
-        self._autosave_after_id = None
-        if self._autosave_guard:
-            return
-        try:
-            self.cfg = self._collect_vars_to_cfg()
-            self._save_active_server_config(self.cfg)
-            self.global_cfg = self._collect_vars_to_global_cfg()
-            self.global_store.save(self.global_cfg)
-            self._set_status(f"Auto-saved at {self._status_timestamp()}")
-        except Exception as e:
-            self.logger.info(f"Autosave skipped: {e}")
-            self._set_status(f"Config invalid: {e}")
-
-        self._sync_auto_update_scheduler()
-        self._discord_update_config()
+        self._config_state.autosave()
 
     # ---------------------------------------------------------------------
     # Busy / State
