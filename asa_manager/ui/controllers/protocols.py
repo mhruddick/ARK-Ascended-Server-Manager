@@ -12,6 +12,16 @@ from asa_manager.persistence.config_store import GlobalConfigStore, ServerConfig
 from asa_manager.services.ini_staging import IniDocument, IniStagePaths
 
 
+class BackgroundTaskApp(Protocol):
+    root: tk.Tk
+    logger: Logger
+    cfg: AppConfig
+
+    def _is_busy(self) -> bool: ...
+    def _set_busy(self, busy: bool) -> None: ...
+    def update_and_restart_safe(self) -> None: ...
+
+
 class DiscordLifecycleApp(Protocol):
     app_base: Path
     active_server_id: str
@@ -147,4 +157,4 @@ class IniEditorApp(Protocol):
     def _set_status(self, status: str) -> None: ...
 
 
-__all__ = ["ConfigStateApp", "DiscordLifecycleApp", "IniEditorApp"]
+__all__ = ["BackgroundTaskApp", "ConfigStateApp", "DiscordLifecycleApp", "IniEditorApp"]

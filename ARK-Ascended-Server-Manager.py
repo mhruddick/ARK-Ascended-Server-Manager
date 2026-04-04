@@ -23,13 +23,13 @@ import time
 import zipfile
 from ctypes import wintypes
 from dataclasses import asdict, dataclass, field, fields
-from datetime import datetime, time as dt_time, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
 if TYPE_CHECKING:
     from asa_manager.services.discord_notifications import DiscordNotificationCoordinator
-    from asa_manager.ui.controllers.protocols import ConfigStateApp, DiscordLifecycleApp, IniEditorApp
+    from asa_manager.ui.controllers.protocols import BackgroundTaskApp, ConfigStateApp, DiscordLifecycleApp, IniEditorApp
     from asa_manager.ui.window_support import HoverTooltip
 
 from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
@@ -44,7 +44,6 @@ from asa_manager.domain.paths import (
     server_lock_path,
     server_root,
 )
-from asa_manager.domain.schedule import next_scheduled_datetime, normalize_time_hhmm, parse_time_hhmm
 from asa_manager.infrastructure.dpapi import dpapi_decrypt, dpapi_encrypt
 from asa_manager.infrastructure.rcon import create_rcon_client
 from asa_manager.persistence.config_store import GlobalConfigStore, ServerConfigStore
@@ -60,6 +59,7 @@ from asa_manager.services.ini_staging import (
 from asa_manager.services.dependency_installer import install_asa_certificates
 from asa_manager.services.profile_ports import ProfilePortService
 from asa_manager.services.server_runtime import ServerProcessState, ServerRuntimeService
+from asa_manager.ui.controllers.background_tasks import BackgroundTaskController, BackgroundTaskDeps
 from asa_manager.ui.controllers.config_state import ConfigStateController, ConfigStateDeps
 from asa_manager.ui.controllers.discord_lifecycle import DiscordLifecycleController, DiscordLifecycleDeps
 from asa_manager.ui.controllers.ini_editor import IniEditorController, IniEditorDeps
@@ -532,9 +532,6 @@ class ServerManagerApp:
         self._autosave_after_id: Optional[str] = None
         self._autosave_guard = False
 
-        self._auto_update_thread: Optional[threading.Thread] = None
-        self._auto_update_stop = threading.Event()
-
         # Console noise filter state (GUI only)
         self._suppress_ga_console: bool = True
 
@@ -554,6 +551,7 @@ class ServerManagerApp:
             default_rcon_port=DEFAULT_RCON_PORT,
         )
         if TYPE_CHECKING:
+            background_task_app: BackgroundTaskApp = self
             config_state_app: ConfigStateApp = self
             discord_lifecycle_app: DiscordLifecycleApp = self
             ini_editor_app: IniEditorApp = self
@@ -582,6 +580,14 @@ class ServerManagerApp:
             IniEditorDeps(
                 ini_apply_debounce_ms=INI_APPLY_DEBOUNCE_MS,
                 open_in_explorer=open_in_explorer,
+            ),
+        )
+        self._background_tasks = BackgroundTaskController(
+            self,
+            BackgroundTaskDeps(
+                collect_vars_to_cfg=self._collect_vars_to_cfg,
+                save_active_server_config=self._save_active_server_config,
+                default_schedule_time=DEFAULT_SCHEDULE_TIME,
             ),
         )
 
@@ -1002,33 +1008,10 @@ class ServerManagerApp:
                 self._set_status("Ready")
 
     def _ui(self, fn: Callable[[], None]) -> None:
-        try:
-            self.root.after(0, fn)
-        except Exception:
-            pass
+        self._background_tasks.ui(fn)
 
     def _run_task(self, name: str, fn: Callable[[], None]) -> None:
-        if self._is_busy():
-            return
-
-        def worker() -> None:
-            self._set_busy(True)
-            try:
-                self.logger.info(f"=== {name} started ===")
-                fn()
-                self.logger.info(f"=== {name} completed ===")
-            except Exception as e:
-                err = str(e)
-                self.logger.error(f"{name} failed: {err}")
-
-                def show_error() -> None:
-                    messagebox.showerror(name, err)
-
-                self._ui(show_error)
-            finally:
-                self._set_busy(False)
-
-        threading.Thread(target=worker, daemon=True).start()
+        self._background_tasks.run_task(name, fn)
 
     # ---------------------------------------------------------------------
     # UX
@@ -1309,44 +1292,10 @@ class ServerManagerApp:
     # Auto Update Loop
     # ---------------------------------------------------------------------
     def _sync_auto_update_scheduler(self) -> None:
-        try:
-            self.cfg = self._collect_vars_to_cfg()
-            self._save_active_server_config(self.cfg)
-        except Exception:
-            return
-
-        enabled = bool(self.cfg.auto_update_restart)
-        if enabled:
-            if self._auto_update_thread is not None and self._auto_update_thread.is_alive():
-                self._auto_update_stop.set()
-            self._auto_update_stop.clear()
-            self._auto_update_thread = threading.Thread(target=self._auto_update_loop, daemon=True)
-            self._auto_update_thread.start()
-            self.logger.info("Auto Update & Restart scheduler enabled.")
-        elif not enabled and self._auto_update_thread is not None:
-            self._auto_update_stop.set()
-            self.logger.info("Auto Update & Restart scheduler disabled.")
+        self._background_tasks.sync_auto_update_scheduler()
 
     def _auto_update_loop(self) -> None:
-        while not self._auto_update_stop.is_set():
-            schedule_time = parse_time_hhmm(self.cfg.auto_update_time or DEFAULT_SCHEDULE_TIME) or parse_time_hhmm(DEFAULT_SCHEDULE_TIME)
-            if schedule_time is None:
-                schedule_time = dt_time(hour=3, minute=0)
-            now = datetime.now()
-            next_run = next_scheduled_datetime(now, schedule_time)
-            wait_sec = max(1.0, (next_run - now).total_seconds())
-            if self._auto_update_stop.wait(timeout=wait_sec):
-                return
-
-            if self._auto_update_stop.is_set():
-                return
-
-            if self._is_busy():
-                self.logger.info("Auto update skipped: app is busy.")
-                continue
-
-            self.logger.info("Auto update trigger reached -> Update & Restart (Safe).")
-            self._ui(self.update_and_restart_safe)
+        self._background_tasks.auto_update_loop()
 
     # ---------------------------------------------------------------------
     # INI Editor

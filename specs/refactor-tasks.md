@@ -29,7 +29,7 @@ Each task below is intended to be self-contained. A fresh subagent should be abl
    - Validate with diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-4. [ ] Extract background task execution and auto-update scheduling out of the app shell
+4. [x] Extract background task execution and auto-update scheduling out of the app shell
    - Move the generic background-task plumbing and scheduler behavior out of `ServerManagerApp` into a dedicated UI-side collaborator.
    - This extracted unit should own the logic currently handled by `_ui`, `_run_task`, `_sync_auto_update_scheduler`, and `_auto_update_loop`, plus any small helper state that naturally belongs with that workflow.
    - Keep Tk-thread marshaling behavior intact: background work must still schedule UI updates through `root.after()` and must not touch widgets directly from worker threads.
