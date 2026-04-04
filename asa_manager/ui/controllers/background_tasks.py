@@ -193,6 +193,20 @@ class BackgroundTaskController:
                 self.app.logger.info("Automatic backup skipped: app is busy.")
                 continue
 
+            player_count: Optional[int] = None
+            if bool(getattr(self.app.cfg, "enable_rcon", False)):
+                try:
+                    player_count = self.app._get_online_player_count(timeout=6.0)
+                except Exception as exc:
+                    self.app.logger.info(
+                        "Automatic backup player query failed; proceeding with backup: %s",
+                        exc,
+                    )
+
+            if player_count == 0:
+                self.app.logger.info("Automatic backup skipped: zero players online.")
+                continue
+
             self.app.logger.info("Automatic backup trigger reached -> Backup Now.")
             self.ui(self.app.backup_now)
 

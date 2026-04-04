@@ -51,7 +51,7 @@ Each task below is intended to be independently completable. A fresh subagent sh
    - Validate with editor diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-6. [ ] Extract player-presence detection and add best-effort player-aware gating for automatic backups
+6. [x] Extract player-presence detection and add best-effort player-aware gating for automatic backups
    - Move `ListPlayers` parsing out of `asa_manager/services/discord_notifications.py` into a reusable service module so both Discord notifications and automatic backups can consume the same logic.
    - Integrate that service into the automatic-backup scheduler as a best-effort gate.
    - If player presence can be determined and zero players are connected, skip that interval and log the reason.

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Set, Tuple
 
 if TYPE_CHECKING:
     from asa_manager.services.discord_notifications import DiscordNotificationCoordinator
+    from asa_manager.services.player_presence import PlayerPresenceService
     from asa_manager.ui.controllers.protocols import BackgroundTaskApp, ConfigStateApp, DiscordLifecycleApp, IniEditorApp, ShellSupportApp
     from asa_manager.ui.window_support import HoverTooltip
 
@@ -79,6 +80,7 @@ from asa_manager.services.ini_staging import (
     staging_paths,
     write_ini,
 )
+from asa_manager.services.player_presence import PlayerPresenceService
 from asa_manager.services.profile_ports import ProfilePortService
 from asa_manager.services.server_runtime import ServerProcessState, ServerRuntimeService
 from asa_manager.ui.controllers.background_tasks import BackgroundTaskController, BackgroundTaskDeps
@@ -174,6 +176,7 @@ class ServerManagerApp:
         _server_id_order: List[str]
         _autosave_after_id: Optional[str]
         _autosave_guard: bool
+        _player_presence: PlayerPresenceService
         _ini_loaded_target: Optional[str]
         _ini_doc: Optional[IniDocument]
         _ini_items_index: Dict[str, int]
@@ -393,6 +396,14 @@ class ServerManagerApp:
 
         self.logger, self._gui_log_handler = build_logger(self.log_dir, self.txt_log)
         self._runtime_service = ServerRuntimeService(self.app_base, self.logger, create_rcon_client, CREATE_NO_WINDOW)
+        self._player_presence = PlayerPresenceService(
+            lambda cmd, timeout: self._runtime_service.run_rcon(
+                self._runtime_state,
+                self.cfg,
+                cmd,
+                timeout=timeout,
+            )
+        )
         self._discord_lifecycle = DiscordLifecycleController(
             self,
             DiscordLifecycleDeps(
@@ -772,6 +783,9 @@ class ServerManagerApp:
 
     def _wait_for_server_ready_for_players(self, timeout: float) -> bool:
         return self._runtime_state.wait_for_ready_for_players(timeout=timeout)
+
+    def _get_online_player_count(self, timeout: float) -> int:
+        return self._player_presence.get_player_count(timeout=timeout)
 
     def _refresh_buttons(self) -> None:
         busy = self._is_busy()
