@@ -2,6 +2,7 @@ from __future__ import annotations
 
 
 DEFAULT_MAP = "TheIsland_WP"
+DEFAULT_AUTO_BACKUP_INTERVAL_MIN = 30
 DEFAULT_SERVER_NAME = "default"
 DEFAULT_PORT = 7777
 DEFAULT_QUERY_PORT = 27015
@@ -31,6 +32,7 @@ DEFAULT_RCON_SAVED_COMMANDS: tuple[str, ...] = (
 
 
 __all__ = [
+    "DEFAULT_AUTO_BACKUP_INTERVAL_MIN",
     "DEFAULT_MAP",
     "DEFAULT_MAX_PLAYERS",
     "DEFAULT_PORT",

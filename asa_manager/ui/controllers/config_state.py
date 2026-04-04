@@ -366,6 +366,8 @@ class ConfigStateController:
         self.app.var_discord_mention_map_json.set(cfg.discord_mention_map_json)
 
         self.app.var_backup_on_stop.set(cfg.backup_on_stop)
+        self.app.var_auto_backup_enabled.set(bool(cfg.auto_backup_enabled))
+        self.app.var_auto_backup_interval_min.set(str(max(1, int(cfg.auto_backup_interval_min or 0))))
         backup_dir = (cfg.backup_dir or "").strip()
         default_backup_dir = str(self.app.app_base / BACKUP_DIR_NAME)
         if backup_dir and os.path.normcase(os.path.normpath(backup_dir)) == os.path.normcase(os.path.normpath(default_backup_dir)):
@@ -453,6 +455,17 @@ class ConfigStateController:
             cfg.discord_mention_mode = "name"
 
         cfg.backup_on_stop = bool(self.app.var_backup_on_stop.get())
+        cfg.auto_backup_enabled = bool(self.app.var_auto_backup_enabled.get())
+        current_auto_backup_interval = max(1, int(getattr(self.app.cfg, "auto_backup_interval_min", 30) or 30))
+        raw_auto_backup_interval = self.app.var_auto_backup_interval_min.get().strip()
+        if raw_auto_backup_interval:
+            parsed_auto_backup_interval = self.deps.safe_int(raw_auto_backup_interval, 0)
+            if parsed_auto_backup_interval > 0:
+                cfg.auto_backup_interval_min = parsed_auto_backup_interval
+            else:
+                cfg.auto_backup_interval_min = 0 if cfg.auto_backup_enabled else current_auto_backup_interval
+        else:
+            cfg.auto_backup_interval_min = 0 if cfg.auto_backup_enabled else current_auto_backup_interval
         cfg.backup_dir = self.app.var_backup_dir.get().strip()
         cfg.backup_retention = self.deps.safe_int(self.app.var_backup_retention.get(), 20) or 20
         cfg.backup_include_configs = True
@@ -518,6 +531,9 @@ class ConfigStateController:
         if not (1 <= int(cfg.max_players) <= 255):
             raise ValueError("MaxPlayers out of range (1..255).")
 
+        if cfg.auto_backup_enabled and int(cfg.auto_backup_interval_min) < 1:
+            raise ValueError("Automatic backup interval must be at least 1 minute.")
+
         if cfg.auto_update_restart and parse_time_hhmm(cfg.auto_update_time) is None:
             raise ValueError("Auto update time must be in HH:MM (24h) format.")
 
@@ -562,6 +578,8 @@ class ConfigStateController:
             self.app.var_discord_mention_mode,
             self.app.var_discord_mention_map_json,
             self.app.var_backup_on_stop,
+            self.app.var_auto_backup_enabled,
+            self.app.var_auto_backup_interval_min,
             self.app.var_backup_dir,
             self.app.var_backup_retention,
             self.app.var_auto_update_restart,

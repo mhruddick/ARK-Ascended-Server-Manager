@@ -98,6 +98,8 @@ class ConfigStateApp(Protocol):
     var_discord_mention_mode: tk.StringVar
     var_discord_mention_map_json: tk.StringVar
     var_backup_on_stop: tk.BooleanVar
+    var_auto_backup_enabled: tk.BooleanVar
+    var_auto_backup_interval_min: tk.StringVar
     var_backup_dir: tk.StringVar
     var_backup_retention: tk.StringVar
     var_auto_update_restart: tk.BooleanVar

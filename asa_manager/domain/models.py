@@ -5,6 +5,7 @@ from typing import List
 
 from asa_manager.domain.defaults import (
     DEFAULT_MAP,
+    DEFAULT_AUTO_BACKUP_INTERVAL_MIN,
     DEFAULT_MAX_PLAYERS,
     DEFAULT_PORT,
     DEFAULT_QUERY_PORT,
@@ -34,7 +35,7 @@ class GlobalConfig:
 
 @dataclass
 class AppConfig:
-    schema_version: int = 12
+    schema_version: int = 13
     server_dir: str = field(default_factory=default_server_dir)
 
     map_name: str = DEFAULT_MAP
@@ -61,6 +62,8 @@ class AppConfig:
     validate_on_update: bool = False
 
     backup_on_stop: bool = True
+    auto_backup_enabled: bool = False
+    auto_backup_interval_min: int = DEFAULT_AUTO_BACKUP_INTERVAL_MIN
     backup_dir: str = ""
     backup_retention: int = 20
     backup_include_configs: bool = True

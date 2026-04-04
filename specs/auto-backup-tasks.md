@@ -4,7 +4,7 @@ This plan breaks the automatic backup feature from `specs/auto-backup.md` into s
 
 Each task below is intended to be independently completable. A fresh subagent should be able to pick up any single task, complete it, validate it, update this checklist item from `[ ]` to `[x]`, and commit the work without needing extra branch history.
 
-1. [ ] Extend per-profile config and persistence for automatic backup settings
+1. [x] Extend per-profile config and persistence for automatic backup settings
    - Add `auto_backup_enabled` and `auto_backup_interval_min` to `AppConfig` with the defaults defined in `specs/auto-backup.md`.
    - Increment the `AppConfig.schema_version` so persisted profile configs are migrated through the existing load/save path.
    - Update config deserialization and save behavior so missing fields default correctly and are written back on the next save.
