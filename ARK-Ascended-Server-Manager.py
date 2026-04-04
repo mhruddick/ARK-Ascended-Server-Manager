@@ -31,6 +31,15 @@ from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from asa_manager.domain.schedule import next_scheduled_datetime, normalize_time_hhmm, parse_time_hhmm
+from asa_manager.infrastructure.dpapi import dpapi_decrypt, dpapi_encrypt
+from asa_manager.infrastructure.rcon import (
+    RCONAuthError,
+    RCONConnectionError,
+    RCONError,
+    create_rcon_client,
+)
+
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
 from tkinter import font as tkfont
@@ -184,35 +193,6 @@ def resource_path(relative: str) -> str:
     if base:
         return str(Path(base) / relative)
     return str(Path(__file__).resolve().parent / relative)
-
-
-def parse_time_hhmm(value: str) -> Optional[dt_time]:
-    if not value:
-        return None
-    clean = value.strip()
-    if not re.match(r"^(?:[01]\d|2[0-3]):[0-5]\d$", clean):
-        return None
-    hour_str, minute_str = clean.split(":")
-    return dt_time(hour=int(hour_str), minute=int(minute_str))
-
-
-def normalize_time_hhmm(value: str, fallback: str = DEFAULT_SCHEDULE_TIME) -> str:
-    parsed = parse_time_hhmm(value)
-    if not parsed:
-        return fallback
-    return f"{parsed.hour:02d}:{parsed.minute:02d}"
-
-
-def next_scheduled_datetime(now: datetime, schedule_time: dt_time) -> datetime:
-    candidate = now.replace(
-        hour=schedule_time.hour,
-        minute=schedule_time.minute,
-        second=0,
-        microsecond=0,
-    )
-    if candidate <= now:
-        candidate += timedelta(days=1)
-    return candidate
 
 
 def set_windows_appusermodel_id(app_id: str) -> None:
@@ -869,58 +849,6 @@ def download_file(url: str, dest: Path, logger: logging.Logger, timeout: int = D
 
     atomic_write_bytes(dest, data)
     logger.info(f"Saved: {dest}")
-
-# =============================================================================
-# DPAPI (Discord secrets)
-# =============================================================================
-
-class DATA_BLOB(ctypes.Structure):
-    _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
-
-
-def _blob_from_bytes(data: bytes) -> DATA_BLOB:
-    buf = (ctypes.c_byte * len(data)).from_buffer_copy(data)
-    return DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_byte)))
-
-
-def dpapi_encrypt(plain: str) -> str:
-    if os.name != "nt":
-        raise RuntimeError("DPAPI is only available on Windows.")
-    crypt32 = ctypes.windll.crypt32
-    kernel32 = ctypes.windll.kernel32
-
-    data_in = _blob_from_bytes(plain.encode("utf-8"))
-    data_out = DATA_BLOB()
-    flags = 0x4  # CRYPTPROTECT_LOCAL_MACHINE
-
-    if not crypt32.CryptProtectData(ctypes.byref(data_in), None, None, None, None, flags, ctypes.byref(data_out)):
-        raise RuntimeError("DPAPI encrypt failed.")
-
-    try:
-        out = ctypes.string_at(data_out.pbData, data_out.cbData)
-        return base64.b64encode(out).decode("ascii")
-    finally:
-        kernel32.LocalFree(data_out.pbData)
-
-
-def dpapi_decrypt(enc_b64: str) -> str:
-    if os.name != "nt":
-        raise RuntimeError("DPAPI is only available on Windows.")
-    crypt32 = ctypes.windll.crypt32
-    kernel32 = ctypes.windll.kernel32
-
-    raw = base64.b64decode(enc_b64.encode("ascii"))
-    data_in = _blob_from_bytes(raw)
-    data_out = DATA_BLOB()
-
-    if not crypt32.CryptUnprotectData(ctypes.byref(data_in), None, None, None, None, 0, ctypes.byref(data_out)):
-        raise RuntimeError("DPAPI decrypt failed.")
-
-    try:
-        out = ctypes.string_at(data_out.pbData, data_out.cbData)
-        return out.decode("utf-8", errors="replace")
-    finally:
-        kernel32.LocalFree(data_out.pbData)
 
 # =============================================================================
 # CONFIG
@@ -1916,136 +1844,6 @@ def ensure_ini_staging_synced(paths: IniStagePaths, server_running: bool, logger
                 pass
 
             log(f"INI staging merged with upstream changes: {paths.stage.name}")
-
-# =============================================================================
-# RCON
-# =============================================================================
-
-class RCONError(Exception):
-    ...
-
-
-class RCONAuthError(RCONError):
-    ...
-
-
-class RCONConnectionError(RCONError):
-    ...
-
-
-class RCONProtocolError(RCONError):
-    ...
-
-
-class RconClient:
-    SERVERDATA_RESPONSE_VALUE = 0
-    SERVERDATA_EXECCOMMAND = 2
-    SERVERDATA_AUTH = 3
-    SERVERDATA_AUTH_RESPONSE = 2
-
-    def __init__(self, host: str, port: int, password: str, timeout: float = 4.0):
-        self.host = host
-        self.port = int(port)
-        self.password = password
-        self.timeout = float(timeout)
-        self._sock: Optional[socket.socket] = None
-        self._req_id = 100
-
-    def __enter__(self) -> "RconClient":
-        self.connect()
-        self.login()
-        return self
-
-    def __exit__(self, exc_type, exc, tb) -> None:
-        self.close()
-
-    def connect(self) -> None:
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(self.timeout)
-            s.connect((self.host, self.port))
-            self._sock = s
-        except Exception as e:
-            raise RCONConnectionError(str(e))
-
-    def close(self) -> None:
-        try:
-            if self._sock:
-                self._sock.close()
-        finally:
-            self._sock = None
-
-    @staticmethod
-    def _pack(req_id: int, ptype: int, payload: str) -> bytes:
-        body = struct.pack("<ii", req_id, ptype) + payload.encode("utf-8") + b"\x00\x00"
-        return struct.pack("<i", len(body)) + body
-
-    def _recv_exact(self, n: int) -> bytes:
-        assert self._sock is not None
-        buf = b""
-        while len(buf) < n:
-            chunk = self._sock.recv(n - len(buf))
-            if not chunk:
-                raise RCONConnectionError("Connection closed by remote host")
-            buf += chunk
-        return buf
-
-    def _recv_packet(self) -> Tuple[int, int, str]:
-        assert self._sock is not None
-        length = struct.unpack("<i", self._recv_exact(4))[0]
-        data = self._recv_exact(length)
-        if len(data) < 10:
-            raise RCONProtocolError("Malformed packet")
-        req_id, ptype = struct.unpack("<ii", data[:8])
-        payload = data[8:-2].decode("utf-8", errors="replace")
-        return req_id, ptype, payload
-
-    def login(self) -> None:
-        assert self._sock is not None
-        self._req_id += 1
-        self._sock.sendall(self._pack(self._req_id, self.SERVERDATA_AUTH, self.password))
-
-        deadline = time.time() + self.timeout
-        while time.time() < deadline:
-            try:
-                rid, ptype, _ = self._recv_packet()
-            except socket.timeout:
-                break
-            if ptype == self.SERVERDATA_AUTH_RESPONSE:
-                if rid == -1:
-                    raise RCONAuthError("Authentication failed")
-                if rid == self._req_id:
-                    return
-
-        raise RCONAuthError("Authentication timeout (no AUTH_RESPONSE)")
-
-    def command(self, cmd: str) -> str:
-        assert self._sock is not None
-        self._req_id += 1
-        self._sock.sendall(self._pack(self._req_id, self.SERVERDATA_EXECCOMMAND, cmd))
-
-        chunks: List[str] = []
-        deadline = time.time() + self.timeout
-        while time.time() < deadline:
-            try:
-                rid, ptype, payload = self._recv_packet()
-            except socket.timeout:
-                break
-            if rid == -1:
-                raise RCONAuthError("Authentication failed")
-            if rid != self._req_id:
-                continue
-            if ptype == self.SERVERDATA_RESPONSE_VALUE:
-                chunks.append(payload)
-        return "".join(chunks).strip()
-
-
-def create_rcon_client(host: str, port: int, password: str, timeout: float = 4.0) -> RconClient:
-    """
-    Primary RCON implementation.
-    Built-in (no third-party dependency) to ensure deterministic runtime and packaging.
-    """
-    return RconClient(host, port, password, timeout)
 
 # =============================================================================
 # DISCORD NOTIFICATIONS
