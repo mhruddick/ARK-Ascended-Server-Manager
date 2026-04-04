@@ -25,7 +25,7 @@ from ctypes import wintypes
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, time as dt_time, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
 from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
 from asa_manager.domain.paths import (
@@ -57,8 +57,15 @@ from asa_manager.services.ini_staging import (
 from asa_manager.services.dependency_installer import install_asa_certificates
 from asa_manager.services.server_runtime import ServerProcessState, ServerRuntimeService
 from asa_manager.ui.logging_support import LOG_FILE_NAME, build_console_logger, build_logger
+from asa_manager.ui.tabs import (
+    build_advanced_tab,
+    build_console_panel,
+    build_discord_tab,
+    build_ini_tab,
+    build_rcon_tab,
+    build_server_tab,
+)
 from asa_manager.ui.window_support import (
-    HoverTooltip,
     THEME_COLORS,
     apply_initial_window_geometry,
     apply_min_window_size,
@@ -365,6 +372,30 @@ def run_install_certs_mode() -> int:
 # =============================================================================
 
 class ServerManagerApp:
+    if TYPE_CHECKING:
+        btn_auto_update_test: ttk.Button
+        btn_backup_now: ttk.Button
+        btn_first_install: ttk.Button
+        btn_rcon_send: ttk.Button
+        btn_start: ttk.Button
+        btn_stop: ttk.Button
+        btn_update_restart: ttk.Button
+        btn_update_validate: ttk.Button
+        canvas_ticks: tk.Canvas
+        chk_auto_update_restart: ttk.Checkbutton
+        cmb_ini_bool: ttk.Combobox
+        cmb_map: ttk.Combobox
+        cmb_rcon_saved: ttk.Combobox
+        cmb_server_profile: ttk.Combobox
+        ent_ini_value: ttk.Entry
+        ent_map_custom: ttk.Entry
+        lbl_ini_target: ttk.Label
+        paned: ttk.Panedwindow
+        scale_ini: ttk.Scale
+        tree_ini: ttk.Treeview
+        txt_log: tk.Text
+        txt_mods: tk.Text
+
     def __init__(self, root: tk.Tk, app_base: Path):
         self.root = root
         self.root.title(APP_NAME)
@@ -1066,515 +1097,20 @@ class ServerManagerApp:
         self.nb.add(self.tab_discord, text="Discord")
         self.nb.add(self.tab_ini, text="INI Editor")
 
-        # ---------------- Server tab ----------------
-        self.tab_server.columnconfigure(0, weight=1)
-        self.tab_server.columnconfigure(1, weight=1)
-
         vcmd = (self.root.register(self._validate_digits), "%P")
 
-        lf_profiles = ttk.LabelFrame(self.tab_server, text="Server Profiles", padding=10)
-        lf_profiles.grid(row=0, column=0, columnspan=2, sticky="ew", padx=5, pady=5)
-        lf_profiles.columnconfigure(1, weight=1)
-
-        ttk.Label(lf_profiles, text="Active Server").grid(row=0, column=0, sticky="w")
-        self.cmb_server_profile = ttk.Combobox(
-            lf_profiles,
-            textvariable=self.var_server_profile,
-            state="readonly",
-            values=[],
+        build_server_tab(
+            self,
+            self.tab_server,
+            theme=theme,
+            vcmd=vcmd,
+            map_values=[*MAP_PRESETS, MAP_CUSTOM_SENTINEL],
         )
-        self.cmb_server_profile.grid(row=0, column=1, sticky="ew", padx=6)
-        self.cmb_server_profile.bind("<<ComboboxSelected>>", lambda e: self._on_server_profile_selected())
-
-        profile_actions = ttk.Frame(lf_profiles)
-        profile_actions.grid(row=0, column=2, sticky="e")
-        ttk.Button(profile_actions, text="Add", command=self._add_server_profile).grid(row=0, column=0, padx=(0, 6))
-        ttk.Button(profile_actions, text="Rename", command=self._rename_server_profile).grid(row=0, column=1, padx=(0, 6))
-        ttk.Button(profile_actions, text="Remove", command=self._remove_server_profile).grid(row=0, column=2)
-
-        lf_paths = ttk.LabelFrame(self.tab_server, text="Paths", padding=10)
-        lf_paths.grid(row=1, column=0, columnspan=2, sticky="ew", padx=5, pady=5)
-        lf_paths.columnconfigure(1, weight=1)
-        lf_paths.columnconfigure(4, weight=1)
-
-        ttk.Label(lf_paths, text="SteamCMD Directory").grid(row=0, column=0, sticky="w")
-        ttk.Entry(lf_paths, textvariable=self.var_steamcmd_dir).grid(row=0, column=1, sticky="ew", padx=6)
-        ttk.Button(lf_paths, text="Browse", command=self._browse_steamcmd).grid(row=0, column=2)
-
-        ttk.Label(lf_paths, text="Server Install Directory").grid(row=0, column=3, sticky="w", padx=(18, 0))
-        ttk.Entry(lf_paths, textvariable=self.var_server_dir).grid(row=0, column=4, sticky="ew", padx=6)
-        ttk.Button(lf_paths, text="Browse", command=self._browse_server_dir).grid(row=0, column=5)
-
-        lf_server = ttk.LabelFrame(self.tab_server, text="Server Settings", padding=10)
-        lf_server.grid(row=2, column=0, sticky="nsew", padx=5, pady=5)
-        lf_server.columnconfigure(1, weight=1)
-
-        lf_ops = ttk.LabelFrame(self.tab_server, text="Operations", padding=10)
-        lf_ops.grid(row=2, column=1, sticky="nsew", padx=5, pady=5)
-        lf_ops.columnconfigure(1, weight=1)
-
-        ttk.Label(lf_server, text="Map Preset").grid(row=0, column=0, sticky="w")
-        self.cmb_map = ttk.Combobox(
-            lf_server,
-            textvariable=self.var_map_preset,
-            state="readonly",
-            values=[*MAP_PRESETS, MAP_CUSTOM_SENTINEL],
-        )
-        self.cmb_map.grid(row=0, column=1, sticky="ew", padx=6)
-        self.cmb_map.bind("<<ComboboxSelected>>", lambda e: self._sync_map_mode())
-
-        ttk.Label(lf_server, text="Custom Map Name").grid(row=1, column=0, sticky="w")
-        self.ent_map_custom = ttk.Entry(lf_server, textvariable=self.var_map_custom)
-        self.ent_map_custom.grid(row=1, column=1, sticky="ew", padx=6)
-
-        ttk.Label(lf_server, text="Server Name").grid(row=2, column=0, sticky="w")
-        ttk.Entry(lf_server, textvariable=self.var_server_name).grid(row=2, column=1, sticky="ew", padx=6)
-
-        ttk.Label(lf_server, text="Port").grid(row=3, column=0, sticky="w")
-        ttk.Entry(lf_server, textvariable=self.var_port, validate="key", validatecommand=vcmd).grid(row=3, column=1, sticky="ew", padx=6)
-
-        ttk.Label(lf_server, text="Query Port").grid(row=4, column=0, sticky="w")
-        ttk.Entry(lf_server, textvariable=self.var_query_port, validate="key", validatecommand=vcmd).grid(row=4, column=1, sticky="ew", padx=6)
-
-        ttk.Label(lf_server, text="Max Players").grid(row=5, column=0, sticky="w")
-        ttk.Entry(lf_server, textvariable=self.var_max_players, validate="key", validatecommand=vcmd).grid(row=5, column=1, sticky="ew", padx=6)
-
-        ttk.Label(lf_server, text="Join Password").grid(row=6, column=0, sticky="w")
-        ttk.Entry(lf_server, textvariable=self.var_join_password).grid(row=6, column=1, sticky="ew", padx=6)
-
-        ttk.Label(lf_server, text="Admin Password (RCON/Admin)").grid(row=7, column=0, sticky="w")
-        ttk.Entry(lf_server, textvariable=self.var_admin_password).grid(row=7, column=1, sticky="ew", padx=6)
-
-        ttk.Label(lf_server, text="Mods (comma separated)").grid(row=8, column=0, sticky="nw", pady=(6, 0))
-        mods_frame = ttk.Frame(lf_server)
-        mods_frame.grid(row=8, column=1, sticky="ew", padx=6, pady=(6, 0))
-        mods_frame.columnconfigure(0, weight=1)
-
-        self.txt_mods = tk.Text(
-            mods_frame,
-            height=4,
-            wrap="none",
-            background=theme["surface"],
-            foreground=theme["text"],
-            insertbackground=theme["text"],
-            selectbackground=theme["accent_light"],
-            highlightthickness=1,
-            highlightbackground=theme["border"],
-            highlightcolor=theme["accent"],
-        )
-        self.txt_mods.grid(row=0, column=0, sticky="ew")
-
-        xscroll = ttk.Scrollbar(mods_frame, orient="horizontal", command=self.txt_mods.xview)
-        xscroll.grid(row=1, column=0, sticky="ew", pady=(2, 0))
-        self.txt_mods.configure(xscrollcommand=xscroll.set)
-
-        ttk.Label(lf_server, text="Custom Server Arguments (optional)").grid(row=9, column=0, sticky="w", pady=(8, 0))
-        self.ent_custom_start_args = ttk.Entry(lf_server, textvariable=self.var_custom_start_args)
-        self.ent_custom_start_args.grid(row=9, column=1, sticky="ew", padx=6, pady=(8, 0))
-        ttk.Label(lf_server, text="").grid(row=10, column=1, sticky="w", padx=6, pady=(2, 0))
-        self._custom_args_tooltip = HoverTooltip(
-            self.ent_custom_start_args,
-            "Example: -Parameter1 -Parameter2",
-        )
-
-        actions = ttk.Frame(lf_server, padding=(0, 10, 0, 0))
-        actions.grid(row=11, column=0, columnspan=2, sticky="ew")
-        actions.columnconfigure(0, weight=1)
-        actions.columnconfigure(1, weight=1)
-        actions.columnconfigure(2, weight=1)
-
-        self.btn_first_install = ttk.Button(actions, text="First Install", command=self.first_install)
-        self.btn_update_validate = ttk.Button(actions, text="Update / Validate", command=self.update_validate)
-        self.btn_update_restart = ttk.Button(actions, text="Update / Restart (Safe)", command=self.update_and_restart_safe)
-        self.btn_start = ttk.Button(actions, text="Start Server", command=self.start_server)
-        self.btn_stop = ttk.Button(actions, text="Stop Server (Safe)", command=self.stop_server_safe)
-        self.btn_backup_now = ttk.Button(actions, text="Backup Now", command=self.backup_now)
-
-        self.btn_first_install.grid(row=0, column=0, padx=5, pady=(0, 6), sticky="ew")
-        self.btn_stop.grid(row=0, column=1, padx=5, pady=(0, 6), sticky="ew")
-        self.btn_start.grid(row=0, column=2, padx=5, pady=(0, 6), sticky="ew")
-        self.btn_update_validate.grid(row=1, column=0, padx=5, sticky="ew")
-        self.btn_update_restart.grid(row=1, column=1, padx=5, sticky="ew")
-        self.btn_backup_now.grid(row=1, column=2, padx=5, sticky="ew")
-
-        update_frame = ttk.LabelFrame(lf_ops, text="Update Options", padding=8)
-        update_frame.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(10, 0))
-        update_frame.columnconfigure(1, weight=1)
-
-        ttk.Checkbutton(update_frame, text="Validate on Update", variable=self.var_validate_on_update).grid(row=0, column=0, sticky="w")
-        ttk.Label(
-            update_frame,
-            text="Runs SteamCMD validation to repair missing or corrupt files (slower updates).",
-            wraplength=380,
-            justify="left",
-        ).grid(row=1, column=0, columnspan=2, sticky="w", padx=(24, 0))
-        ttk.Checkbutton(
-            update_frame,
-            text="Update on startup (before starting server)",
-            variable=self.var_update_on_startup,
-        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Label(
-            update_frame,
-            text="Checks for updates when launching the app and before starting the server.",
-            wraplength=380,
-            justify="left",
-        ).grid(row=3, column=0, columnspan=2, sticky="w", padx=(24, 0))
-
-        self.chk_auto_update_restart = ttk.Checkbutton(
-            update_frame,
-            text="Auto Update & Restart",
-            variable=self.var_auto_update_restart,
-            command=self._sync_auto_update_scheduler
-        )
-        self.chk_auto_update_restart.grid(row=4, column=0, sticky="w", pady=(6, 0))
-        ttk.Label(
-            update_frame,
-            text="Schedules a daily update window and restarts the server after applying updates.",
-            wraplength=380,
-            justify="left",
-        ).grid(row=5, column=0, columnspan=2, sticky="w", padx=(24, 0))
-        ttk.Label(update_frame, text="Schedule Time (HH:MM)").grid(row=6, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(update_frame, textvariable=self.var_auto_update_time).grid(row=6, column=1, sticky="ew", padx=6, pady=(6, 0))
-        self.btn_auto_update_test = ttk.Button(update_frame, text="Test", command=self.auto_update_test)
-        self.btn_auto_update_test.grid(row=6, column=2, padx=(6, 0), pady=(6, 0))
-
-        backup_frame = ttk.LabelFrame(lf_ops, text="Backup", padding=8)
-        backup_frame.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(10, 0))
-        backup_frame.columnconfigure(1, weight=1)
-
-        self.chk_backup_on_stop = ttk.Checkbutton(
-            backup_frame,
-            text="Backup on Stop",
-            variable=self.var_backup_on_stop,
-            command=self._sync_backup_label_texts,
-        )
-        self.chk_backup_on_stop.grid(row=0, column=0, sticky="w")
-
-        ttk.Label(backup_frame, text="Backup Directory").grid(row=1, column=0, sticky="w")
-        ttk.Entry(backup_frame, textvariable=self.var_backup_dir).grid(row=1, column=1, sticky="ew", padx=6)
-        ttk.Button(backup_frame, text="Browse", command=self._browse_backup_dir).grid(row=1, column=2, padx=(6, 0))
-
-        ttk.Label(backup_frame, text="Retention (zip count)").grid(row=2, column=0, sticky="w")
-        ttk.Entry(backup_frame, textvariable=self.var_backup_retention, validate="key", validatecommand=vcmd).grid(row=2, column=1, sticky="ew", padx=6)
-
-        ttk.Checkbutton(
-            lf_ops,
-            text="Start server on app launch (last profile)",
-            variable=self.var_auto_start_on_launch,
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(10, 0))
-
-        ttk.Checkbutton(
-            lf_ops,
-            text="Hide GameAnalytics debug spam (console only)",
-            variable=self.var_hide_gameanalytics_console_logs,
-            command=self._sync_console_log_filter_state,
-        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(10, 0))
-
-        # ---------------- Advanced Start Args tab ----------------
-        self.tab_adv.columnconfigure(0, weight=1)
-        self.tab_adv.columnconfigure(1, weight=1)
-
-        lf_cluster = ttk.LabelFrame(self.tab_adv, text="Cluster Configuration", padding=10)
-        lf_cluster.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
-        lf_cluster.columnconfigure(1, weight=1)
-
-        ttk.Checkbutton(lf_cluster, text="Enable Cluster", variable=self.var_cluster_enable).grid(row=0, column=0, sticky="w")
-        ttk.Label(lf_cluster, text="Cluster ID").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(lf_cluster, textvariable=self.var_cluster_id).grid(row=1, column=1, sticky="ew", padx=6, pady=(6, 0))
-
-        ttk.Checkbutton(lf_cluster, text="NoTransferFromFiltering", variable=self.var_no_transfer_from_filtering).grid(row=2, column=0, sticky="w", pady=(8, 0))
-
-        ttk.Checkbutton(lf_cluster, text="Enable Cluster Custom Path", variable=self.var_cluster_custom_path_enable).grid(row=3, column=0, sticky="w", pady=(8, 0))
-        ttk.Label(lf_cluster, text="ClusterDirOverride Path").grid(row=4, column=0, sticky="w", pady=(6, 0))
-        path_row = ttk.Frame(lf_cluster)
-        path_row.grid(row=4, column=1, sticky="ew", padx=6, pady=(6, 0))
-        path_row.columnconfigure(0, weight=1)
-        ttk.Entry(path_row, textvariable=self.var_cluster_dir_override).grid(row=0, column=0, sticky="ew")
-        ttk.Button(path_row, text="Browse", command=self._browse_cluster_dir).grid(row=0, column=1, padx=(6, 0))
-
-        ttk.Label(lf_cluster, text="AltSaveDirectoryName (optional, per instance)").grid(row=5, column=0, sticky="w", pady=(8, 0))
-        ttk.Entry(lf_cluster, textvariable=self.var_alt_save_directory_name).grid(row=5, column=1, sticky="ew", padx=6, pady=(8, 0))
-
-        # moved: ServerPlatform
-        lf_platform = ttk.LabelFrame(self.tab_adv, text="Platform / Crossplay", padding=10)
-        lf_platform.grid(row=1, column=0, sticky="nsew", padx=5, pady=5)
-        ttk.Checkbutton(
-            lf_platform,
-            text='ServerPlatform: PC+XSX+WINGDK',
-            variable=self.var_server_platform_crossplay
-        ).grid(row=0, column=0, sticky="w")
-        ttk.Checkbutton(
-            lf_platform,
-            text="Enable BattlEye",
-            variable=self.var_enable_battleye
-        ).grid(row=1, column=0, sticky="w", pady=(6, 0))
-
-        lf_dinos = ttk.LabelFrame(self.tab_adv, text="Dinosaur Settings (mutual exclusive)", padding=10)
-        lf_dinos.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
-
-        dino_opts = [
-            ("Default", ""),
-            ("No Dinos", "NoDinos"),
-            ("No Dinos Except Forced Spawn", "NoDinosExceptForcedSpawn"),
-            ("No Dinos Except Streaming Spawn", "NoDinosExceptStreamingSpawn"),
-            ("No Dinos Except Manual Spawn", "NoDinosExceptManualSpawn"),
-            ("No Dinos Except Water Spawn", "NoDinosExceptWaterSpawn"),
-        ]
-        for i, (label, val) in enumerate(dino_opts):
-            ttk.Radiobutton(lf_dinos, text=label, variable=self.var_dino_mode, value=val).grid(row=i, column=0, sticky="w")
-
-        lf_logs = ttk.LabelFrame(self.tab_adv, text="Logs", padding=10)
-        lf_logs.grid(row=1, column=1, sticky="nsew", padx=5, pady=5)
-        ttk.Checkbutton(lf_logs, text="servergamelog", variable=self.var_log_servergamelog).grid(row=0, column=0, sticky="w")
-        ttk.Checkbutton(lf_logs, text="servergamelogincludetribelogs", variable=self.var_log_servergamelogincludetribelogs).grid(row=1, column=0, sticky="w")
-        ttk.Checkbutton(lf_logs, text="ServerRCONOutputTribeLogs", variable=self.var_log_serverrconoutputtribelogs).grid(row=2, column=0, sticky="w")
-
-        lf_runtime = ttk.LabelFrame(self.tab_adv, text="Mods & RCON", padding=10)
-        lf_runtime.grid(row=2, column=1, sticky="nsew", padx=5, pady=5)
-        lf_runtime.columnconfigure(1, weight=1)
-
-        ttk.Checkbutton(lf_runtime, text="Automanaged Mods", variable=self.var_automanaged_mods).grid(row=0, column=0, sticky="w")
-        ttk.Checkbutton(lf_runtime, text="Enable RCON", variable=self.var_enable_rcon).grid(row=1, column=0, sticky="w", pady=(6, 0))
-
-        ttk.Label(lf_runtime, text="RCON Host").grid(row=2, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(lf_runtime, textvariable=self.var_rcon_host).grid(row=2, column=1, sticky="ew", padx=6, pady=(6, 0))
-
-        ttk.Label(lf_runtime, text="RCON Port").grid(row=3, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(lf_runtime, textvariable=self.var_rcon_port, validate="key", validatecommand=vcmd).grid(row=3, column=1, sticky="ew", padx=6, pady=(6, 0))
-
-        lf_mech = ttk.LabelFrame(self.tab_adv, text="Mechanics / Performance", padding=10)
-        lf_mech.grid(row=2, column=0, sticky="nsew", padx=5, pady=5)
-
-        mech_items = [
-            ("DisableCustomCosmetics", self.var_m_disablecustomcosmetics),
-            ("AutoDestroyStructures", self.var_m_autodestroystructures),
-            ("ForceRespawnDinos", self.var_m_forcerespawndinos),
-            ("NoWildBabies", self.var_m_nowildbabies),
-            ("ForceAllowCaveFlyers", self.var_m_forceallowcaveflyers),
-            ("disabledinonetrangescaling", self.var_m_disabledinonetrangescaling),
-            ("UnstasisDinoObstructionCheck", self.var_m_unstasisdinoobstructioncheck),
-            ("AlwaysTickDedicatedSkeletalMeshes", self.var_m_alwaystickdedicatedskeletalmeshes),
-            ("disableCharacterTracker", self.var_m_disablecharactertracker),
-            ("UseServerNetSpeedCheck", self.var_m_useservernetspeedcheck),
-            ("StasisKeepControllers", self.var_m_stasiskeepcontrollers),
-            ("ignoredupeditems", self.var_m_ignoredupeditems),
-        ]
-        for i, (label, var) in enumerate(mech_items):
-            ttk.Checkbutton(lf_mech, text=label, variable=var).grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 14), pady=2)
-
-        lf_tools = ttk.LabelFrame(self.tab_adv, text="Folders", padding=10)
-        lf_tools.grid(row=3, column=1, sticky="nsew", padx=5, pady=5)
-        self.btn_open_app = ttk.Button(lf_tools, text="Open App Folder", command=lambda: open_folder(self.app_base))
-        self.btn_open_server_cfg = ttk.Button(lf_tools, text="Open Server Config", command=self.open_server_config_dir)
-        self.btn_open_app.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        self.btn_open_server_cfg.grid(row=1, column=0, sticky="ew")
-
-        # ---------------- RCON tab ----------------
-        self.tab_rcon.columnconfigure(0, weight=1)
-
-        lf_rcon = ttk.LabelFrame(self.tab_rcon, text="RCON", padding=10)
-        lf_rcon.grid(row=0, column=0, sticky="ew")
-        lf_rcon.columnconfigure(1, weight=1)
-
-        ttk.Label(lf_rcon, text="Saved Commands").grid(row=0, column=0, sticky="w")
-        self.cmb_rcon_saved = ttk.Combobox(lf_rcon, textvariable=self.var_rcon_saved, state="readonly", values=[])
-        self.cmb_rcon_saved.grid(row=0, column=1, sticky="ew", padx=6)
-        self.cmb_rcon_saved.bind("<<ComboboxSelected>>", lambda e: self.var_rcon_cmd.set(self.var_rcon_saved.get()))
-
-        ttk.Label(lf_rcon, text="Command").grid(row=1, column=0, sticky="w", pady=(8, 0))
-        self.ent_rcon_cmd = ttk.Entry(lf_rcon, textvariable=self.var_rcon_cmd)
-        self.ent_rcon_cmd.grid(row=1, column=1, sticky="ew", padx=6, pady=(8, 0))
-        self.ent_rcon_cmd.bind("<Return>", lambda e: self.send_rcon())
-
-        self.btn_rcon_send = ttk.Button(lf_rcon, text="Send", command=self.send_rcon)
-        self.btn_rcon_send.grid(row=1, column=2, pady=(8, 0))
-
-        btn_row = ttk.Frame(lf_rcon)
-        btn_row.grid(row=2, column=1, sticky="w", padx=6, pady=(10, 0))
-        ttk.Button(btn_row, text="Save Command", command=self._rcon_save_current).grid(row=0, column=0, padx=(0, 6))
-        ttk.Button(btn_row, text="Remove Selected", command=self._rcon_remove_selected).grid(row=0, column=1)
-
-        ttk.Label(self.tab_rcon, text="Responses are written to the Console tab.").grid(row=1, column=0, sticky="w", pady=(8, 0))
-
-        # ---------------- Discord tab ----------------
-        self.tab_discord.columnconfigure(0, weight=1)
-
-        lf_discord = ttk.LabelFrame(self.tab_discord, text="Discord Webhooks", padding=10)
-        lf_discord.grid(row=0, column=0, sticky="ew")
-        lf_discord.columnconfigure(1, weight=1)
-
-        ttk.Checkbutton(lf_discord, text="Enable Discord notifications", variable=self.var_discord_enable).grid(
-            row=0, column=0, columnspan=2, sticky="w"
-        )
-
-        ttk.Label(lf_discord, text="Webhook URL").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(lf_discord, textvariable=self.var_discord_webhook_url).grid(row=1, column=1, sticky="ew", padx=6, pady=(6, 0))
-
-        ttk.Label(lf_discord, text="Poll interval (minutes)").grid(row=2, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(lf_discord, textvariable=self.var_discord_poll_interval_min).grid(row=2, column=1, sticky="w", padx=6, pady=(6, 0))
-
-        notify_frame = ttk.LabelFrame(self.tab_discord, text="Notifications", padding=10)
-        notify_frame.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-
-        ttk.Checkbutton(notify_frame, text="Server start", variable=self.var_discord_notify_start).grid(row=0, column=0, sticky="w", padx=(0, 14))
-        ttk.Checkbutton(notify_frame, text="Server stop", variable=self.var_discord_notify_stop).grid(row=0, column=1, sticky="w", padx=(0, 14))
-        ttk.Checkbutton(notify_frame, text="Server crash/exit", variable=self.var_discord_notify_crash).grid(row=0, column=2, sticky="w")
-
-        ttk.Checkbutton(notify_frame, text="Player join", variable=self.var_discord_notify_join).grid(row=1, column=0, sticky="w", padx=(0, 14))
-        ttk.Checkbutton(notify_frame, text="Player leave", variable=self.var_discord_notify_leave).grid(row=1, column=1, sticky="w", padx=(0, 14))
-        ttk.Checkbutton(
-            notify_frame,
-            text="Include player IDs (advanced)",
-            variable=self.var_discord_include_player_id,
-        ).grid(row=2, column=0, sticky="w", padx=(0, 14), pady=(6, 0))
-
-        mention_frame = ttk.LabelFrame(self.tab_discord, text="Mentions", padding=10)
-        mention_frame.grid(row=2, column=0, sticky="ew", pady=(10, 0))
-        mention_frame.columnconfigure(1, weight=1)
-
-        ttk.Label(mention_frame, text="Mention mode").grid(row=0, column=0, sticky="w")
-        self.cmb_discord_mention_mode = ttk.Combobox(
-            mention_frame,
-            textvariable=self.var_discord_mention_mode,
-            state="readonly",
-            values=["name", "mapping", "none"],
-            width=14,
-        )
-        self.cmb_discord_mention_mode.grid(row=0, column=1, sticky="w", padx=6)
-
-        ttk.Label(mention_frame, text="Mention map (JSON or file path)").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(mention_frame, textvariable=self.var_discord_mention_map_json).grid(row=1, column=1, sticky="ew", padx=6, pady=(6, 0))
-
-        discord_btns = ttk.Frame(self.tab_discord)
-        discord_btns.grid(row=3, column=0, sticky="w", pady=(10, 0))
-        ttk.Button(discord_btns, text="Send Test", command=self._discord_send_test).grid(row=0, column=0, padx=(0, 6))
-        ttk.Button(discord_btns, text="Open State Folder", command=self._discord_open_state_folder).grid(row=0, column=1)
-
-        # ---------------- INI Editor tab ----------------
-        self.tab_ini.columnconfigure(0, weight=2)
-        self.tab_ini.columnconfigure(1, weight=1)
-        self.tab_ini.rowconfigure(2, weight=1)
-
-        ini_top = ttk.Frame(self.tab_ini)
-        ini_top.grid(row=0, column=0, columnspan=2, sticky="ew")
-        ini_top.columnconfigure(1, weight=1)
-
-        ttk.Label(ini_top, text="Target").grid(row=0, column=0, sticky="w")
-        self.lbl_ini_target = ttk.Label(ini_top, text="(not loaded)")
-        self.lbl_ini_target.grid(row=0, column=1, sticky="w", padx=6)
-
-        ttk.Button(ini_top, text="Load GameUserSettings.ini", command=self.load_gameusersettings).grid(row=0, column=2, padx=4)
-        ttk.Button(ini_top, text="Load Game.ini", command=self.load_game_ini).grid(row=0, column=3, padx=4)
-        ttk.Button(ini_top, text="Open Live + Staging", command=self.open_loaded_ini).grid(row=0, column=4, padx=4)
-        ttk.Button(ini_top, text="Resync from Upstream", command=self._ini_resync_from_upstream).grid(row=0, column=5, padx=4)
-
-        ttk.Label(ini_top, text="Filter").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ent_filter = ttk.Entry(ini_top, textvariable=self.var_ini_filter)
-        ent_filter.grid(row=1, column=1, sticky="ew", padx=6, pady=(6, 0))
-        ent_filter.bind("<KeyRelease>", lambda e: self._ini_refresh_tree())
-
-        tree_frame = ttk.Frame(self.tab_ini)
-        tree_frame.grid(row=2, column=0, sticky="nsew", padx=(0, 10))
-        tree_frame.columnconfigure(0, weight=1)
-        tree_frame.rowconfigure(0, weight=1)
-
-        self.tree_ini = ttk.Treeview(tree_frame, columns=("value",), show="tree headings")
-        self.tree_ini.heading("#0", text="Section / Key")
-        self.tree_ini.heading("value", text="Value")
-        self.tree_ini.column("value", width=420, anchor="w")
-        self.tree_ini.grid(row=0, column=0, sticky="nsew")
-
-        vs_tree = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree_ini.yview)
-        self.tree_ini.configure(yscrollcommand=vs_tree.set)
-        vs_tree.grid(row=0, column=1, sticky="ns")
-
-        self.tree_ini.bind("<<TreeviewSelect>>", lambda e: self._ini_on_select())
-
-        editor = ttk.LabelFrame(self.tab_ini, text="Edit Selected Line", padding=10)
-        editor.grid(row=2, column=1, sticky="nsew")
-        editor.columnconfigure(1, weight=1)
-
-        ttk.Label(editor, text="Section").grid(row=0, column=0, sticky="w")
-        ttk.Entry(editor, textvariable=self.var_ini_section, state="readonly").grid(row=0, column=1, sticky="ew", padx=6)
-
-        ttk.Label(editor, text="Key").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(editor, textvariable=self.var_ini_key, state="readonly").grid(row=1, column=1, sticky="ew", padx=6, pady=(6, 0))
-
-        ttk.Label(editor, text="Value").grid(row=2, column=0, sticky="w", pady=(10, 0))
-
-        self.ent_ini_value = ttk.Entry(editor, textvariable=self.var_ini_value)
-        self.cmb_ini_bool = ttk.Combobox(editor, textvariable=self.var_ini_bool, state="readonly", values=["True", "False"])
-
-        self.ent_ini_value.grid(row=2, column=1, sticky="ew", padx=6, pady=(10, 0))
-        self.cmb_ini_bool.grid_forget()
-
-        self.scale_ini = ttk.Scale(editor, variable=self.var_ini_scale, from_=0.0, to=10.0, command=self._ini_scale_changed)
-        self.scale_ini.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-
-        self.canvas_ticks = tk.Canvas(editor, height=14, highlightthickness=0)
-        self.canvas_ticks.grid(row=4, column=0, columnspan=2, sticky="ew")
-
-        btn_line = ttk.Frame(editor)
-        btn_line.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-        ttk.Button(btn_line, text="Delete Selected Line", command=self._ini_delete_selected).grid(row=0, column=0, sticky="w")
-
-        ttk.Label(
-            editor,
-            text="Edits are staged and auto-saved.\n"
-                 "On Start: staging is copied into the server folder.\n"
-                 "On Stop (Safe): baseline is restored into the server folder.",
-            wraplength=360
-        ).grid(row=6, column=0, columnspan=2, sticky="w", pady=(12, 0))
-
-        self.ent_ini_value.bind("<KeyRelease>", lambda e: self._ini_schedule_apply())
-        self.cmb_ini_bool.bind("<<ComboboxSelected>>", lambda e: self._ini_schedule_apply())
-
-        add_box = ttk.LabelFrame(self.tab_ini, text="Add / Append Line", padding=10)
-        add_box.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-        add_box.columnconfigure(1, weight=1)
-        add_box.columnconfigure(3, weight=1)
-
-        ttk.Label(add_box, text="Section").grid(row=0, column=0, sticky="w")
-        ttk.Entry(add_box, textvariable=self.var_ini_add_section).grid(row=0, column=1, sticky="ew", padx=6)
-
-        ttk.Label(add_box, text="Key").grid(row=0, column=2, sticky="w")
-        ttk.Entry(add_box, textvariable=self.var_ini_add_key).grid(row=0, column=3, sticky="ew", padx=6)
-
-        ttk.Label(add_box, text="Value").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(add_box, textvariable=self.var_ini_add_value).grid(row=1, column=1, columnspan=3, sticky="ew", padx=6, pady=(6, 0))
-
-        add_btns = ttk.Frame(add_box)
-        add_btns.grid(row=2, column=1, columnspan=3, sticky="w", pady=(8, 0))
-        ttk.Button(add_btns, text="Append Line (duplicate keys allowed)", command=self._ini_append_line).grid(row=0, column=0, padx=(0, 8))
-        ttk.Button(add_btns, text="Set/Replace First Occurrence", command=self._ini_set_line).grid(row=0, column=1)
-
-        # ---------------- Console (bottom) ----------------
-        bottom.columnconfigure(0, weight=1)
-        bottom.rowconfigure(0, weight=1)
-
-        lf_console = ttk.LabelFrame(bottom, text="Console", padding=5)
-        lf_console.grid(row=0, column=0, sticky="nsew")
-        lf_console.columnconfigure(0, weight=1)
-        lf_console.rowconfigure(0, weight=1)
-
-        self.txt_log = tk.Text(
-            lf_console,
-            height=12,
-            wrap="word",
-            state="disabled",
-            background=theme["console_bg"],
-            foreground=theme["console_fg"],
-            insertbackground=theme["console_fg"],
-            selectbackground=theme["console_select"],
-            highlightthickness=1,
-            highlightbackground=theme["border"],
-            highlightcolor=theme["accent"],
-            font=tkfont.nametofont("TkFixedFont"),
-        )
-        vs = ttk.Scrollbar(lf_console, orient="vertical", command=self.txt_log.yview)
-        self.txt_log.configure(yscrollcommand=vs.set)
-        self.txt_log.grid(row=0, column=0, sticky="nsew")
-        vs.grid(row=0, column=1, sticky="ns")
+        build_advanced_tab(self, self.tab_adv, vcmd=vcmd)
+        build_rcon_tab(self, self.tab_rcon)
+        build_discord_tab(self, self.tab_discord)
+        build_ini_tab(self, self.tab_ini)
+        build_console_panel(self, bottom, theme=theme)
 
         self.root.after(0, self._initialize_paned_layout)
 
@@ -2065,6 +1601,9 @@ class ServerManagerApp:
         d = server_config_dir(Path(self.cfg.server_dir))
         open_folder(d)
 
+    def open_app_folder(self) -> None:
+        open_folder(self.app_base)
+
     # ---------------------------------------------------------------------
     # First Install / Update Validate
     # ---------------------------------------------------------------------
@@ -2374,13 +1913,13 @@ class ServerManagerApp:
 
             counts: Dict[str, int] = {}
             totals: Dict[str, int] = {}
-            for _, k, _ in entries:
-                totals[k.lower()] = totals.get(k.lower(), 0) + 1
+            for _, key, _ in entries:
+                totals[key.lower()] = totals.get(key.lower(), 0) + 1
 
             for idx, key, val in visible:
-                k_l = key.lower()
-                counts[k_l] = counts.get(k_l, 0) + 1
-                label = key if totals.get(k_l, 0) <= 1 else f"{key} [{counts[k_l]}]"
+                key_lower = key.lower()
+                counts[key_lower] = counts.get(key_lower, 0) + 1
+                label = key if totals.get(key_lower, 0) <= 1 else f"{key} [{counts[key_lower]}]"
                 iid = self.tree_ini.insert(sec_iid, "end", text=label, values=(val,))
                 self._ini_items_index[iid] = idx
                 idx_to_iid[idx] = iid
@@ -2417,8 +1956,8 @@ class ServerManagerApp:
             self.var_ini_add_section.set(line.section)
 
         val = line.value
-        t = self._detect_value_type(str(val))
-        if t == "bool":
+        value_type = self._detect_value_type(str(val))
+        if value_type == "bool":
             self.ent_ini_value.grid_forget()
             self.cmb_ini_bool.grid(row=2, column=1, sticky="ew", padx=6, pady=(10, 0))
             self.var_ini_bool.set("True" if str(val).strip().lower() == "true" else "False")
@@ -2429,7 +1968,7 @@ class ServerManagerApp:
             self.ent_ini_value.grid(row=2, column=1, sticky="ew", padx=6, pady=(10, 0))
             self.var_ini_value.set(str(val))
 
-            if t in ("int", "float"):
+            if value_type in ("int", "float"):
                 lo, hi = self._guess_numeric_range(str(val))
                 self.scale_ini.configure(from_=lo, to=hi, state="normal")
                 try:
@@ -2491,10 +2030,10 @@ class ServerManagerApp:
         if self._ini_selected_line_idx is None:
             return
         cur = self.var_ini_value.get().strip()
-        t = self._detect_value_type(cur)
-        if t == "int":
+        value_type = self._detect_value_type(cur)
+        if value_type == "int":
             self.var_ini_value.set(str(int(round(self.var_ini_scale.get()))))
-        elif t == "float":
+        elif value_type == "float":
             self.var_ini_value.set(f"{self.var_ini_scale.get():.6f}".rstrip("0").rstrip("."))
         self._ini_schedule_apply()
 
@@ -2577,6 +2116,7 @@ class ServerManagerApp:
         self.var_ini_bool.set("")
         self._ini_refresh_tree()
         self._set_status("INI line deleted")
+
 
 # =============================================================================
 # ENTRYPOINT
