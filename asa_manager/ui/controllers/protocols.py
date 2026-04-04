@@ -12,6 +12,13 @@ from asa_manager.persistence.config_store import GlobalConfigStore, ServerConfig
 from asa_manager.services.ini_staging import IniDocument, IniStagePaths
 
 
+class DiscordLifecycleApp(Protocol):
+    app_base: Path
+    active_server_id: str
+    cfg: AppConfig
+    logger: Logger
+
+
 class ConfigStateApp(Protocol):
     root: tk.Tk
     app_base: Path
@@ -140,4 +147,4 @@ class IniEditorApp(Protocol):
     def _set_status(self, status: str) -> None: ...
 
 
-__all__ = ["ConfigStateApp", "IniEditorApp"]
+__all__ = ["ConfigStateApp", "DiscordLifecycleApp", "IniEditorApp"]

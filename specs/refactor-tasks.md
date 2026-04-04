@@ -20,7 +20,7 @@ Each task below is intended to be self-contained. A fresh subagent should be abl
    - Validate with diagnostics and `python -m compileall ARK-Ascended-Server-Manager.py asa_manager`.
    - Commit the code plus this checklist update in one commit.
 
-3. [ ] Extract Discord lifecycle orchestration into a dedicated controller or service
+3. [x] Extract Discord lifecycle orchestration into a dedicated controller or service
    - Create a new module for the Discord workflow that currently lives on `ServerManagerApp`.
    - The extracted collaborator should own coordinator creation/reuse, config refresh, start/stop/request-stop lifecycle hooks, test-send behavior, and opening the persisted Discord state folder.
    - `ServerManagerApp` should become a thin delegator for the Discord-specific methods instead of directly coordinating `DiscordNotificationCoordinator`.

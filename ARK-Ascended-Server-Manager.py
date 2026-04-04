@@ -28,7 +28,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
 if TYPE_CHECKING:
-    from asa_manager.ui.controllers.protocols import ConfigStateApp, IniEditorApp
+    from asa_manager.services.discord_notifications import DiscordNotificationCoordinator
+    from asa_manager.ui.controllers.protocols import ConfigStateApp, DiscordLifecycleApp, IniEditorApp
     from asa_manager.ui.window_support import HoverTooltip
 
 from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
@@ -40,7 +41,6 @@ from asa_manager.domain.paths import (
     global_lock_path,
     server_config_dir,
     server_config_path,
-    server_discord_state_path,
     server_lock_path,
     server_root,
 )
@@ -48,7 +48,6 @@ from asa_manager.domain.schedule import next_scheduled_datetime, normalize_time_
 from asa_manager.infrastructure.dpapi import dpapi_decrypt, dpapi_encrypt
 from asa_manager.infrastructure.rcon import create_rcon_client
 from asa_manager.persistence.config_store import GlobalConfigStore, ServerConfigStore
-from asa_manager.services.discord_notifications import DiscordNotificationCoordinator
 from asa_manager.services.ini_staging import (
     IniDocument,
     IniStagePaths,
@@ -62,6 +61,7 @@ from asa_manager.services.dependency_installer import install_asa_certificates
 from asa_manager.services.profile_ports import ProfilePortService
 from asa_manager.services.server_runtime import ServerProcessState, ServerRuntimeService
 from asa_manager.ui.controllers.config_state import ConfigStateController, ConfigStateDeps
+from asa_manager.ui.controllers.discord_lifecycle import DiscordLifecycleController, DiscordLifecycleDeps
 from asa_manager.ui.controllers.ini_editor import IniEditorController, IniEditorDeps
 from asa_manager.ui.logging_support import LOG_FILE_NAME, build_console_logger, build_logger
 from asa_manager.ui.tabs import (
@@ -535,9 +535,6 @@ class ServerManagerApp:
         self._auto_update_thread: Optional[threading.Thread] = None
         self._auto_update_stop = threading.Event()
 
-        self._discord_coordinator: Optional[DiscordNotificationCoordinator] = None
-        self._discord_server_id: Optional[str] = None
-
         # Console noise filter state (GUI only)
         self._suppress_ga_console: bool = True
 
@@ -558,6 +555,7 @@ class ServerManagerApp:
         )
         if TYPE_CHECKING:
             config_state_app: ConfigStateApp = self
+            discord_lifecycle_app: DiscordLifecycleApp = self
             ini_editor_app: IniEditorApp = self
         self._config_state = ConfigStateController(
             self,
@@ -595,6 +593,21 @@ class ServerManagerApp:
 
         self.logger, self._gui_log_handler = build_logger(self.log_dir, self.txt_log)
         self._runtime_service = ServerRuntimeService(self.app_base, self.logger, create_rcon_client, CREATE_NO_WINDOW)
+        self._discord_lifecycle = DiscordLifecycleController(
+            self,
+            DiscordLifecycleDeps(
+                collect_vars_to_cfg=self._collect_vars_to_cfg,
+                save_active_server_config=self._save_active_server_config,
+                open_in_explorer=open_in_explorer,
+                run_task=self._run_task,
+                run_rcon=lambda cmd, timeout: self._runtime_service.run_rcon(
+                    self._runtime_state,
+                    self.cfg,
+                    cmd,
+                    timeout=timeout,
+                ),
+            ),
+        )
         self._gui_log_handler.set_drop_predicate(self._drop_console_message)
         self._sync_console_log_filter_state()
         self._write_banner()
@@ -702,55 +715,25 @@ class ServerManagerApp:
     # Discord helpers
     # ---------------------------------------------------------------------
     def _discord_get_coordinator(self) -> DiscordNotificationCoordinator:
-        server_id = self.active_server_id
-        if not self._discord_coordinator or self._discord_server_id != server_id:
-            self._discord_coordinator = DiscordNotificationCoordinator(
-                server_discord_state_path(self.app_base, server_id),
-                server_id,
-                self.logger,
-                lambda cmd, timeout: self._runtime_service.run_rcon(self._runtime_state, self.cfg, cmd, timeout=timeout),
-            )
-            self._discord_server_id = server_id
-        self._discord_coordinator.update_config(self.cfg)
-        return self._discord_coordinator
+        return self._discord_lifecycle.get_coordinator()
 
     def _discord_update_config(self) -> None:
-        if self._discord_coordinator:
-            self._discord_coordinator.update_config(self.cfg)
+        self._discord_lifecycle.update_config()
 
     def _discord_start_notifications(self, pid: int) -> None:
-        if not self.cfg.discord_enable:
-            return
-        coordinator = self._discord_get_coordinator()
-        coordinator.start_instance(self.cfg, pid)
-        coordinator.start_polling(self.cfg)
+        self._discord_lifecycle.start_notifications(pid)
 
     def _discord_request_stop(self) -> None:
-        if not self.cfg.discord_enable:
-            return
-        coordinator = self._discord_get_coordinator()
-        coordinator.request_stop()
+        self._discord_lifecycle.request_stop()
 
     def _discord_stop_notifications(self, requested: bool, exit_code: Optional[int] = None) -> None:
-        if not self.cfg.discord_enable:
-            return
-        coordinator = self._discord_get_coordinator()
-        coordinator.notify_stop(self.cfg, requested=requested, exit_code=exit_code)
-        coordinator.stop_polling()
+        self._discord_lifecycle.stop_notifications(requested=requested, exit_code=exit_code)
 
     def _discord_send_test(self) -> None:
-        def job() -> None:
-            self.cfg = self._collect_vars_to_cfg()
-            self._save_active_server_config(self.cfg)
-            coordinator = self._discord_get_coordinator()
-            coordinator.send_test(self.cfg)
-
-        self._run_task("Discord Test", job)
+        self._discord_lifecycle.send_test()
 
     def _discord_open_state_folder(self) -> None:
-        server_id = self.active_server_id
-        path = server_discord_state_path(self.app_base, server_id)
-        open_in_explorer(path, select_file=True)
+        self._discord_lifecycle.open_state_folder()
 
     # ---------------------------------------------------------------------
     # Vars
