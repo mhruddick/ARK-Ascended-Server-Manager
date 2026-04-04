@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from queue import Empty, SimpleQueue
 import threading
 from dataclasses import dataclass
 from datetime import datetime, time as dt_time
@@ -20,6 +21,8 @@ class BackgroundTaskDeps:
 
 
 class BackgroundTaskController:
+    UI_FLUSH_INTERVAL_MS = 25
+
     def __init__(self, app: BackgroundTaskApp, deps: BackgroundTaskDeps):
         self.app = app
         self.deps = deps
@@ -28,10 +31,37 @@ class BackgroundTaskController:
         self._auto_backup_thread: Optional[threading.Thread] = None
         self._auto_backup_stop = threading.Event()
         self._auto_backup_signature: Optional[tuple[bool, int]] = None
+        self._ui_queue: SimpleQueue[Callable[[], None]] = SimpleQueue()
+        self._ui_flush_scheduled = False
+        self._start_ui_dispatcher()
+
+    def _start_ui_dispatcher(self) -> None:
+        if self._ui_flush_scheduled:
+            return
+        self._ui_flush_scheduled = True
+        try:
+            self.app.root.after(self.UI_FLUSH_INTERVAL_MS, self._flush_ui_queue)
+        except Exception:
+            self._ui_flush_scheduled = False
+
+    def _flush_ui_queue(self) -> None:
+        try:
+            while True:
+                fn = self._ui_queue.get_nowait()
+                fn()
+        except Empty:
+            pass
+        except Exception:
+            pass
+
+        try:
+            self.app.root.after(self.UI_FLUSH_INTERVAL_MS, self._flush_ui_queue)
+        except Exception:
+            self._ui_flush_scheduled = False
 
     def ui(self, fn: Callable[[], None]) -> None:
         try:
-            self.app.root.after(0, fn)
+            self._ui_queue.put_nowait(fn)
         except Exception:
             pass
 
@@ -126,10 +156,9 @@ class BackgroundTaskController:
         stop_event = threading.Event()
         self._auto_backup_stop = stop_event
         self._auto_backup_signature = signature
+        self.app.logger.info("Automatic backup interval applied: %s minutes.", interval_min)
         self._auto_backup_thread = threading.Thread(target=lambda: self.auto_backup_loop(stop_event), daemon=True)
         self._auto_backup_thread.start()
-        self.app.logger.info("Automatic backup interval applied: %s minute(s).", interval_min)
-        self.app.logger.info("Automatic backup scheduler enabled; pending server readiness.")
 
     def _wait_for_auto_backup_interval(self, stop_event: threading.Event, *, interval_seconds: float) -> bool:
         remaining = max(1.0, float(interval_seconds))
@@ -171,7 +200,7 @@ class BackgroundTaskController:
                 return
 
             self.app.logger.info(
-                "Automatic backup countdown started after readiness: %s minute(s).",
+                "Automatic backup countdown started: %s minutes.",
                 interval_min,
             )
 
