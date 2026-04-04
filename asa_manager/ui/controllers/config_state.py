@@ -9,6 +9,7 @@ from typing import Any, Callable, FrozenSet, Optional
 
 from tkinter import filedialog, messagebox, simpledialog
 
+from asa_manager.domain.defaults import DEFAULT_RCON_SAVED_COMMANDS
 from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
 from asa_manager.domain.paths import BACKUP_DIR_NAME, server_config_path, server_lock_path
 from asa_manager.domain.schedule import normalize_time_hhmm, parse_time_hhmm
@@ -34,12 +35,7 @@ class ConfigStateDeps:
     default_steamcmd_dir: Callable[[], str]
     safe_int: Callable[[Any, int], int]
     profile_ports: ProfilePortService
-    default_rcon_saved_commands: tuple[str, ...] = (
-        "SaveWorld",
-        "DoExit",
-        "ListPlayers",
-        "DestroyWildDinos",
-    )
+    default_rcon_saved_commands: tuple[str, ...] = DEFAULT_RCON_SAVED_COMMANDS
 
 
 class ConfigStateController:

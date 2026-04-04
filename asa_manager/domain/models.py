@@ -1,44 +1,20 @@
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import List
 
-
-DEFAULT_MAP = "TheIsland_WP"
-DEFAULT_SERVER_NAME = "default"
-DEFAULT_PORT = 7777
-DEFAULT_QUERY_PORT = 27015
-DEFAULT_MAX_PLAYERS = 70
-DEFAULT_RCON_HOST = "127.0.0.1"
-DEFAULT_RCON_PORT = 27020
-DEFAULT_SCHEDULE_TIME = "03:00"
-STEAMCMD_DIR_NAME = "SteamCMD"
-SERVER_DIR_NAME = "Server"
-
-
-def _app_base_dir() -> Path:
-    try:
-        if getattr(sys, "frozen", False):
-            return Path(sys.executable).resolve().parent
-        argv0 = getattr(sys, "argv", [""])[0]
-        if argv0:
-            candidate = Path(argv0)
-            if candidate.exists():
-                return candidate.resolve().parent
-        return Path(__file__).resolve().parents[2]
-    except Exception:
-        return Path.cwd()
-
-
-def default_steamcmd_dir() -> str:
-    return str(_app_base_dir() / STEAMCMD_DIR_NAME)
-
-
-def default_server_dir() -> str:
-    return str(_app_base_dir() / SERVER_DIR_NAME)
-
+from asa_manager.domain.defaults import (
+    DEFAULT_MAP,
+    DEFAULT_MAX_PLAYERS,
+    DEFAULT_PORT,
+    DEFAULT_QUERY_PORT,
+    DEFAULT_RCON_HOST,
+    DEFAULT_RCON_PORT,
+    DEFAULT_RCON_SAVED_COMMANDS,
+    DEFAULT_SCHEDULE_TIME,
+    DEFAULT_SERVER_NAME,
+)
+from asa_manager.domain.runtime_paths import default_server_dir, default_steamcmd_dir
 
 @dataclass
 class ServerRef:
@@ -95,12 +71,7 @@ class AppConfig:
 
     hide_gameanalytics_console_logs: bool = True
 
-    rcon_saved_commands: List[str] = field(default_factory=lambda: [
-        "SaveWorld",
-        "DoExit",
-        "ListPlayers",
-        "DestroyWildDinos",
-    ])
+    rcon_saved_commands: List[str] = field(default_factory=lambda: list(DEFAULT_RCON_SAVED_COMMANDS))
 
     cluster_enable: bool = False
     cluster_id: str = ""

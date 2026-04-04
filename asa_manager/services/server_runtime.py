@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from asa_manager.domain.models import AppConfig, GlobalConfig, DEFAULT_RCON_HOST
+from asa_manager.domain.defaults import DEFAULT_RCON_HOST
+from asa_manager.domain.models import AppConfig, GlobalConfig
 from asa_manager.domain.paths import ark_server_exe
 from asa_manager.infrastructure.rcon import RCONAuthError, RCONConnectionError, RCONError
 from asa_manager.services.dependency_installer import ensure_dependencies_first_install
@@ -24,6 +25,7 @@ from asa_manager.services.server_ops import (
 from asa_manager.services.steamcmd_service import ensure_steamcmd, steamcmd_app_update
 
 RconFactory = Callable[[str, int, str, float], Any]
+ARK_ASA_APP_ID = 2430930
 
 
 @dataclass
@@ -112,17 +114,7 @@ class ServerRuntimeService:
 
     def perform_first_install(self, global_cfg: GlobalConfig, cfg: AppConfig) -> Path:
         ensure_dependencies_first_install(self.logger)
-
-        steamcmd_exe = ensure_steamcmd(global_cfg.steamcmd_dir, self.logger)
-        steamcmd_app_update(
-            logger=self.logger,
-            steamcmd_exe=steamcmd_exe,
-            install_dir=Path(cfg.server_dir),
-            app_id=2430930,
-            validate=False,
-            lock_root=self.app_base,
-            retries=2,
-        )
+        self.update_install(global_cfg, cfg, validate=False)
         return ark_server_exe(Path(cfg.server_dir))
 
     def update_install(self, global_cfg: GlobalConfig, cfg: AppConfig, *, validate: Optional[bool] = None) -> None:
@@ -134,7 +126,7 @@ class ServerRuntimeService:
             logger=self.logger,
             steamcmd_exe=steamcmd_exe,
             install_dir=Path(cfg.server_dir),
-            app_id=2430930,
+            app_id=ARK_ASA_APP_ID,
             validate=bool(validate),
             lock_root=self.app_base,
             retries=2,

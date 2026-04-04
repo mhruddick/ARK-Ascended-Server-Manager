@@ -13,7 +13,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from asa_manager.domain.models import AppConfig, DEFAULT_MAP
+from asa_manager.domain.defaults import DEFAULT_MAP
+from asa_manager.domain.models import AppConfig
 from asa_manager.persistence.support import atomic_write_text, ensure_dir
 
 

@@ -9,15 +9,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
+from asa_manager.domain.runtime_paths import app_base_dir, default_data_dir, default_server_dir, default_steamcmd_dir
 from asa_manager.services.dependency_installer import install_asa_certificates
 from asa_manager.ui.logging_support import build_console_logger
 
 
 APP_NAME = "ARK: Survival Ascended Server Manager"
-
-STEAMCMD_DIR_NAME = "SteamCMD"
-SERVER_DIR_NAME = "Server"
-DATA_DIR_NAME = "Data"
 
 
 @dataclass(frozen=True)
@@ -62,15 +59,11 @@ def parse_runtime_cli_options(argv: List[str]) -> RuntimeCliOptions:
     )
 
 
-def _source_base_dir() -> Path:
-    return Path(__file__).resolve().parent.parent
-
-
 def resource_path(relative: str) -> str:
     base = getattr(sys, "_MEIPASS", None)  # type: ignore[name-defined]
     if base:
         return str(Path(base) / relative)
-    return str(_source_base_dir() / relative)
+    return str(app_base_dir() / relative)
 
 
 def is_admin() -> bool:
@@ -107,30 +100,6 @@ def _is_writable_dir(path: Path) -> bool:
         return True
     except Exception:
         return False
-
-
-def _app_base_dir() -> Path:
-    """
-    Gets the base directory for storage (EXE/script location) and ensures it's writable.
-    """
-    try:
-        if getattr(sys, "frozen", False):  # type: ignore[name-defined]
-            return Path(sys.executable).resolve().parent  # type: ignore[name-defined]
-        return _source_base_dir()
-    except Exception:
-        return Path.cwd()
-
-
-def default_steamcmd_dir() -> str:
-    return str(_app_base_dir() / STEAMCMD_DIR_NAME)
-
-
-def default_server_dir() -> str:
-    return str(_app_base_dir() / SERVER_DIR_NAME)
-
-
-def default_data_dir() -> Path:
-    return _app_base_dir() / DATA_DIR_NAME
 
 
 def resolve_data_root() -> Path:

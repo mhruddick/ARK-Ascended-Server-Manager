@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 
+LOG_DIR_NAME = "logs"
+GLOBAL_CONFIG_NAME = "global.json"
 SERVERS_DIR_NAME = "servers"
 LOCKS_DIR_NAME = "locks"
 SERVER_CONFIG_NAME = "server.json"

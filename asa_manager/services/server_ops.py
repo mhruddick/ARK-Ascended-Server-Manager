@@ -7,7 +7,8 @@ import zipfile
 from pathlib import Path
 from typing import List, Optional
 
-from asa_manager.domain.models import AppConfig, DEFAULT_SERVER_NAME
+from asa_manager.domain.defaults import DEFAULT_SERVER_NAME
+from asa_manager.domain.models import AppConfig
 from asa_manager.domain.paths import (
     BACKUP_DIR_NAME,
     BASELINE_DIR_NAME,

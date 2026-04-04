@@ -21,7 +21,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Set, Tuple
 
 if TYPE_CHECKING:
     from asa_manager.services.discord_notifications import DiscordNotificationCoordinator
@@ -31,8 +31,6 @@ if TYPE_CHECKING:
 from asa_manager.bootstrap import (
     APP_NAME,
     RuntimeCliOptions,
-    default_server_dir,
-    default_steamcmd_dir,
     is_admin,
     parse_runtime_cli_options,
     relaunch_as_admin,
@@ -40,11 +38,25 @@ from asa_manager.bootstrap import (
     resolve_data_root,
     run_install_certs_mode,
 )
+from asa_manager.domain.defaults import (
+    DEFAULT_MAP,
+    DEFAULT_MAX_PLAYERS,
+    DEFAULT_PORT,
+    DEFAULT_QUERY_PORT,
+    DEFAULT_RCON_HOST,
+    DEFAULT_RCON_PORT,
+    DEFAULT_SCHEDULE_TIME,
+    DEFAULT_SERVER_NAME,
+    MAP_CUSTOM_SENTINEL,
+    MAP_PRESETS,
+)
 from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
 from asa_manager.domain.paths import (
     BASELINE_DIR_NAME,
     GAMEUSERSETTINGS_REL,
     GAME_INI_REL,
+    GLOBAL_CONFIG_NAME,
+    LOG_DIR_NAME,
     ark_server_exe,
     global_lock_path,
     server_config_dir,
@@ -52,9 +64,12 @@ from asa_manager.domain.paths import (
     server_lock_path,
     server_root,
 )
+from asa_manager.domain.runtime_paths import default_server_dir, default_steamcmd_dir
 from asa_manager.infrastructure.dpapi import dpapi_decrypt, dpapi_encrypt
+from asa_manager.infrastructure.process_utils import CREATE_NO_WINDOW
 from asa_manager.infrastructure.rcon import create_rcon_client
 from asa_manager.persistence.config_store import GlobalConfigStore, ServerConfigStore
+from asa_manager.persistence.support import ensure_dir, safe_bool, safe_int
 from asa_manager.services.ini_staging import (
     IniDocument,
     IniStagePaths,
@@ -102,52 +117,13 @@ try:
 except Exception:
     winreg = None
 
-CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-
 # =============================================================================
 # GLOBALS
 # =============================================================================
 
 APP_USERMODEL_ID = "Fahrice.AsaServerManager"
-
-ARK_ASA_APP_ID = 2430930  # ASA Dedicated Server AppID
-
-STEAMCMD_ZIP_URL = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip"
-
-DEFAULT_MAP = "TheIsland_WP"
-DEFAULT_SERVER_NAME = "default"
-DEFAULT_PORT = 7777
-DEFAULT_QUERY_PORT = 27015
-DEFAULT_MAX_PLAYERS = 70
-
-DEFAULT_RCON_HOST = "127.0.0.1"
-DEFAULT_RCON_PORT = 27020
-
-DOWNLOAD_TIMEOUT_SEC = 180
 AUTOSAVE_DEBOUNCE_MS = 700
 INI_APPLY_DEBOUNCE_MS = 500
-DEFAULT_SCHEDULE_TIME = "03:00"
-
-MAP_PRESETS = [
-    "TheIsland_WP",
-    "ScorchedEarth_WP",
-    "TheCenter_WP",
-    "Aberration_WP",
-    "Extinction_WP",
-    "Ragnarok_WP",
-    "Valguero_WP",
-    "LostColony_WP",
-]
-MAP_CUSTOM_SENTINEL = "Custom..."
-
-# Data files/folders
-LOG_DIR_NAME = "logs"
-BACKUP_DIR_NAME = "backups"
-SERVERS_DIR_NAME = "servers"
-LOCKS_DIR_NAME = "locks"
-GLOBAL_CONFIG_NAME = "global.json"
-SERVER_CONFIG_NAME = "server.json"
-DISCORD_STATE_FILE_NAME = "discord_state.json"
 
 AUTO_RESTART_EXIT_CODES = {3}
 AUTO_RESTART_DELAY_SEC = 5.0
@@ -155,60 +131,6 @@ AUTO_RESTART_DELAY_SEC = 5.0
 # =============================================================================
 # LOW-LEVEL UTILITIES
 # =============================================================================
-
-def ensure_dir(p: Path) -> None:
-    p.mkdir(parents=True, exist_ok=True)
-
-
-def now_ts() -> str:
-    return time.strftime("%Y-%m-%d_%H-%M-%S")
-
-
-def safe_int(s: Any, default: int) -> int:
-    try:
-        return int(str(s).strip())
-    except Exception:
-        return default
-
-
-def safe_bool(v: Any, default: bool = False) -> bool:
-    if isinstance(v, bool):
-        return v
-    if isinstance(v, (int, float)):
-        return bool(v)
-    if isinstance(v, str):
-        t = v.strip().lower()
-        if t in ("1", "true", "yes", "y", "on"):
-            return True
-        if t in ("0", "false", "no", "n", "off"):
-            return False
-    return default
-
-
-def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
-    ensure_dir(path.parent)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", encoding=encoding, newline="") as f:
-        f.write(text)
-        f.flush()
-        try:
-            os.fsync(f.fileno())
-        except Exception:
-            pass
-    os.replace(str(tmp), str(path))
-
-
-def atomic_write_bytes(path: Path, data: bytes) -> None:
-    ensure_dir(path.parent)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        try:
-            os.fsync(f.fileno())
-        except Exception:
-            pass
-    os.replace(str(tmp), str(path))
 
 
 def open_folder(path: Path) -> None:
