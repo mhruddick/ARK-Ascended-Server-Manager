@@ -381,8 +381,6 @@ class ServerManagerApp:
         self._server_migrated = False
         self._server_warnings: List[str] = []
 
-        self._initialize_profiles()
-
         self._busy = False
         self._busy_lock = threading.Lock()
 
@@ -432,6 +430,7 @@ class ServerManagerApp:
                 profile_ports=self._profile_ports,
             ),
         )
+        self._initialize_profiles()
         self._ini_controller = IniEditorController(
             self,
             IniEditorDeps(
@@ -870,8 +869,8 @@ class ServerManagerApp:
     # ---------------------------------------------------------------------
     # UX
     # ---------------------------------------------------------------------
-    def _set_status(self, text: str) -> None:
-        self._shell_support.set_status(text)
+    def _set_status(self, status: str) -> None:
+        self._shell_support.set_status(status)
 
     def _status_timestamp(self) -> str:
         return self._shell_support.status_timestamp()
