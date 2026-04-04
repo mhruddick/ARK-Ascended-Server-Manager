@@ -32,6 +32,16 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from asa_manager.domain.models import AppConfig, GlobalConfig, ServerRef
+from asa_manager.domain.paths import (
+    BASELINE_DIR_NAME,
+    GAMEUSERSETTINGS_REL,
+    GAME_INI_REL,
+    global_lock_path,
+    server_config_path,
+    server_discord_state_path,
+    server_lock_path,
+    server_root,
+)
 from asa_manager.domain.schedule import next_scheduled_datetime, normalize_time_hhmm, parse_time_hhmm
 from asa_manager.infrastructure.dpapi import dpapi_decrypt, dpapi_encrypt
 from asa_manager.infrastructure.rcon import (
@@ -41,6 +51,15 @@ from asa_manager.infrastructure.rcon import (
     create_rcon_client,
 )
 from asa_manager.persistence.config_store import GlobalConfigStore, ServerConfigStore
+from asa_manager.services.ini_staging import (
+    IniDocument,
+    IniStagePaths,
+    ensure_ini_staging_synced,
+    ini_stage_paths,
+    read_ini,
+    staging_paths,
+    write_ini,
+)
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
@@ -105,8 +124,6 @@ DATA_DIR_NAME = "Data"
 # Data files/folders
 LOG_DIR_NAME = "logs"
 LOG_FILE_NAME = "app.log"
-STAGING_DIR_NAME = "staging"
-BASELINE_DIR_NAME = "baseline"
 BACKUP_DIR_NAME = "backups"
 SERVERS_DIR_NAME = "servers"
 LOCKS_DIR_NAME = "locks"
@@ -126,9 +143,6 @@ DIRECTX_LEGACY_DLLS = [
     "d3dcompiler_43.dll",
     "xinput1_3.dll",
 ]
-
-GAMEUSERSETTINGS_REL = Path(r"ShooterGame\Saved\Config\WindowsServer\GameUserSettings.ini")
-GAME_INI_REL = Path(r"ShooterGame\Saved\Config\WindowsServer\Game.ini")
 
 THEME_COLORS = {
     "bg": "#f5f7fb",
@@ -594,16 +608,6 @@ def safe_bool(v: Any, default: bool = False) -> bool:
     return default
 
 
-def file_sha256(path: Path) -> str:
-    if not path.exists() or not path.is_file():
-        return ""
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 256), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
     ensure_dir(path.parent)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -806,26 +810,6 @@ def stream_process_output(
 
     code = p.wait()
     return code, "\n".join(collected)
-
-
-def server_root(app_base: Path, server_id: str) -> Path:
-    return app_base / SERVERS_DIR_NAME / server_id
-
-
-def server_config_path(app_base: Path, server_id: str) -> Path:
-    return server_root(app_base, server_id) / SERVER_CONFIG_NAME
-
-
-def server_lock_path(app_base: Path, server_id: str) -> Path:
-    return server_root(app_base, server_id) / LOCKS_DIR_NAME / "server.lock"
-
-
-def global_lock_path(app_base: Path) -> Path:
-    return app_base / LOCKS_DIR_NAME / "global.lock"
-
-
-def server_discord_state_path(app_base: Path, server_id: str) -> Path:
-    return server_root(app_base, server_id) / DISCORD_STATE_FILE_NAME
 
 # =============================================================================
 # DOWNLOAD (urllib only)
@@ -1238,303 +1222,6 @@ def steamcmd_app_update(
             # --------- HARD FAIL ----------
             tail = "\n".join((out or "").splitlines()[-35:])
             raise RuntimeError(f"SteamCMD failed (exit={code}). Last output:\n{tail}")
-
-# =============================================================================
-# INI (order-preserving, duplicate-key aware)
-# =============================================================================
-
-@dataclass
-class IniLine:
-    kind: str  # "section" | "kv" | "other"
-    raw: str
-    section: str = ""
-    key: str = ""
-    value: str = ""
-
-
-class IniDocument:
-    def __init__(self, lines: List[IniLine]):
-        self.lines = lines
-
-    @staticmethod
-    def parse(text: str) -> "IniDocument":
-        cur_section = ""
-        out: List[IniLine] = []
-        for raw in text.splitlines(True):
-            s = raw.strip()
-            if s.startswith("[") and s.endswith("]"):
-                cur_section = s[1:-1].strip()
-                out.append(IniLine(kind="section", raw=raw, section=cur_section))
-                continue
-            if not s or s.startswith(";") or s.startswith("#"):
-                out.append(IniLine(kind="other", raw=raw, section=cur_section))
-                continue
-            if "=" in raw:
-                k, v = raw.split("=", 1)
-                key = k.strip()
-                val = v.strip().rstrip("\r\n")
-                out.append(IniLine(kind="kv", raw=raw, section=cur_section, key=key, value=val))
-                continue
-            out.append(IniLine(kind="other", raw=raw, section=cur_section))
-        return IniDocument(out)
-
-    def is_effectively_empty(self) -> bool:
-        for line in self.lines:
-            if line.kind == "kv":
-                return False
-            if line.kind == "section":
-                continue
-        return True
-
-    def kv_entries_by_section(self) -> Dict[str, List[Tuple[int, str, str]]]:
-        out: Dict[str, List[Tuple[int, str, str]]] = {}
-        for idx, line in enumerate(self.lines):
-            if line.kind == "kv":
-                out.setdefault(line.section, []).append((idx, line.key, line.value))
-        return out
-
-    def get_last_value_map(self) -> Dict[str, Dict[str, str]]:
-        data: Dict[str, Dict[str, str]] = {}
-        for line in self.lines:
-            if line.kind == "kv":
-                data.setdefault(line.section, {})[line.key] = line.value
-        return data
-
-    def ensure_section(self, section: str) -> None:
-        section = section.strip()
-        if not section:
-            return
-        if any(line.kind == "section" and line.section == section for line in self.lines):
-            return
-
-        if self.lines and not self.lines[-1].raw.endswith("\n"):
-            self.lines[-1].raw += "\n"
-        self.lines.append(IniLine(kind="other", raw="\n"))
-        self.lines.append(IniLine(kind="section", raw=f"[{section}]\n", section=section))
-
-    def set(self, section: str, key: str, value: str) -> None:
-        section = section.strip()
-        key = key.strip()
-        value = str(value)
-        if not section or not key:
-            return
-        self.ensure_section(section)
-
-        for line in self.lines:
-            if line.kind == "kv" and line.section == section and line.key.lower() == key.lower():
-                nl = "\r\n" if line.raw.endswith("\r\n") else ("\n" if line.raw.endswith("\n") else "\n")
-                line.key = key
-                line.value = value
-                line.raw = f"{key}={value}{nl}"
-                return
-
-        self.append_kv(section, key, value)
-
-    def append_kv(self, section: str, key: str, value: str) -> int:
-        section = section.strip()
-        key = key.strip()
-        value = str(value)
-        if not section or not key:
-            return -1
-
-        self.ensure_section(section)
-
-        insert_at = None
-        for i, line in enumerate(self.lines):
-            if line.kind == "section" and line.section == section:
-                insert_at = i + 1
-                for j in range(i + 1, len(self.lines)):
-                    if self.lines[j].kind == "section":
-                        insert_at = j
-                        break
-                    insert_at = j + 1
-                break
-
-        if insert_at is None:
-            insert_at = len(self.lines)
-
-        self.lines.insert(insert_at, IniLine(kind="kv", raw=f"{key}={value}\n", section=section, key=key, value=value))
-        return insert_at
-
-    def update_value_at(self, line_index: int, value: str) -> None:
-        if not (0 <= line_index < len(self.lines)):
-            return
-        line = self.lines[line_index]
-        if line.kind != "kv":
-            return
-        nl = "\r\n" if line.raw.endswith("\r\n") else ("\n" if line.raw.endswith("\n") else "\n")
-        line.value = str(value)
-        line.raw = f"{line.key}={line.value}{nl}"
-
-    def delete_at(self, line_index: int) -> None:
-        if not (0 <= line_index < len(self.lines)):
-            return
-        if self.lines[line_index].kind != "kv":
-            return
-        self.lines.pop(line_index)
-
-    def to_text(self) -> str:
-        return "".join(line.raw for line in self.lines)
-
-
-def read_ini(path: Path) -> IniDocument:
-    if not path.exists():
-        return IniDocument.parse("")
-    return IniDocument.parse(path.read_text(encoding="utf-8", errors="ignore"))
-
-
-def write_ini(path: Path, doc: IniDocument) -> None:
-    atomic_write_text(path, doc.to_text(), encoding="utf-8")
-
-
-def three_way_merge_ini(base: IniDocument, staged: IniDocument, upstream: IniDocument) -> IniDocument:
-    base_map = base.get_last_value_map()
-    staged_map = staged.get_last_value_map()
-    up_doc = upstream
-
-    for sec, kvs in staged_map.items():
-        for key, staged_val in kvs.items():
-            base_val = base_map.get(sec, {}).get(key, None)
-            if base_val is None or staged_val != base_val:
-                up_doc.set(sec, key, staged_val)
-
-    return up_doc
-
-
-@dataclass
-class IniStagePaths:
-    target_name: str  # "gus" | "game"
-    live: Path
-    baseline: Path
-    stage: Path
-    stage_base: Path
-    stage_meta: Path
-
-
-def staging_paths(app_base: Path, server_id: str) -> Tuple[Path, Path]:
-    root = server_root(app_base, server_id) / STAGING_DIR_NAME
-    ensure_dir(root)
-    return root / "GameUserSettings.ini", root / "Game.ini"
-
-
-def ini_stage_paths(app_base: Path, server_id: str, server_dir: Path, target: str) -> IniStagePaths:
-    live_gus = server_dir / GAMEUSERSETTINGS_REL
-    live_game = server_dir / GAME_INI_REL
-
-    baseline_root = server_root(app_base, server_id) / BASELINE_DIR_NAME
-    baseline_gus = baseline_root / "GameUserSettings.ini"
-    baseline_game = baseline_root / "Game.ini"
-
-    stage_gus, stage_game = staging_paths(app_base, server_id)
-
-    if target == "gus":
-        stage = stage_gus
-        live = live_gus
-        baseline = baseline_gus
-        stage_base = stage_gus.with_suffix(".base.ini")
-        stage_meta = stage_gus.with_suffix(".meta.json")
-    else:
-        stage = stage_game
-        live = live_game
-        baseline = baseline_game
-        stage_base = stage_game.with_suffix(".base.ini")
-        stage_meta = stage_game.with_suffix(".meta.json")
-
-    return IniStagePaths(
-        target_name=target,
-        live=live,
-        baseline=baseline,
-        stage=stage,
-        stage_base=stage_base,
-        stage_meta=stage_meta,
-    )
-
-
-def ensure_ini_staging_synced(paths: IniStagePaths, server_running: bool, logger: Optional[logging.Logger] = None) -> None:
-    ensure_dir(paths.stage.parent)
-
-    def log(msg: str) -> None:
-        if logger:
-            logger.info(msg)
-
-    if server_running:
-        upstream = paths.baseline if paths.baseline.exists() else paths.live
-    else:
-        upstream = paths.live if paths.live.exists() else paths.baseline
-
-    upstream_exists = upstream.exists() if upstream is not None else False
-
-    if not paths.stage.exists():
-        if upstream_exists:
-            shutil.copy2(upstream, paths.stage)
-            shutil.copy2(upstream, paths.stage_base)
-            log(f"INI staging created from upstream: {paths.stage.name}")
-        else:
-            write_ini(paths.stage, IniDocument.parse(""))
-            write_ini(paths.stage_base, IniDocument.parse(""))
-            log(f"INI staging created empty: {paths.stage.name}")
-
-        meta = {
-            "created": now_ts(),
-            "upstream_path": str(upstream) if upstream else "",
-            "upstream_hash": file_sha256(upstream) if upstream else "",
-        }
-        try:
-            atomic_write_text(paths.stage_meta, json.dumps(meta, indent=2), encoding="utf-8")
-        except Exception:
-            pass
-        return
-
-    try:
-        stage_doc = read_ini(paths.stage)
-        if paths.stage.stat().st_size == 0 or stage_doc.is_effectively_empty():
-            if upstream_exists:
-                shutil.copy2(upstream, paths.stage)
-                shutil.copy2(upstream, paths.stage_base)
-                log(f"INI staging repaired from upstream: {paths.stage.name}")
-            else:
-                write_ini(paths.stage, IniDocument.parse(""))
-                write_ini(paths.stage_base, IniDocument.parse(""))
-                log(f"INI staging repaired as empty: {paths.stage.name}")
-            return
-    except Exception:
-        if upstream_exists:
-            shutil.copy2(upstream, paths.stage)
-            shutil.copy2(upstream, paths.stage_base)
-            log(f"INI staging force-repaired from upstream: {paths.stage.name}")
-        return
-
-    if not paths.stage_base.exists():
-        if upstream_exists:
-            shutil.copy2(upstream, paths.stage_base)
-            log(f"INI stage base created from upstream: {paths.stage_base.name}")
-        else:
-            shutil.copy2(paths.stage, paths.stage_base)
-            log(f"INI stage base created from stage: {paths.stage_base.name}")
-
-    if upstream_exists:
-        upstream_hash = file_sha256(upstream)
-        base_hash = file_sha256(paths.stage_base)
-        if upstream_hash and base_hash and upstream_hash != base_hash:
-            base_doc = read_ini(paths.stage_base)
-            staged_doc = read_ini(paths.stage)
-            upstream_doc = read_ini(upstream)
-            merged = three_way_merge_ini(base_doc, staged_doc, upstream_doc)
-            write_ini(paths.stage, merged)
-            shutil.copy2(upstream, paths.stage_base)
-
-            meta = {
-                "last_merge": now_ts(),
-                "upstream_path": str(upstream),
-                "upstream_hash": upstream_hash,
-                "base_hash_before": base_hash,
-            }
-            try:
-                atomic_write_text(paths.stage_meta, json.dumps(meta, indent=2), encoding="utf-8")
-            except Exception:
-                pass
-
-            log(f"INI staging merged with upstream changes: {paths.stage.name}")
 
 # =============================================================================
 # DISCORD NOTIFICATIONS
